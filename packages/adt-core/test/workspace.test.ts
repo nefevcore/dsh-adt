@@ -548,6 +548,38 @@ test('adt_create_destination: a description travels into the file, the entry and
   }
 });
 
+test('adt_create_destination: a LONG description is never folded onto a bare continuation line', async () => {
+  const ws = mkdtempSync(join(tmpdir(), 'abap-adt-tool-'));
+  const registry = await AdtRegistry.create({ ...builtinDefaults(), demo: false });
+  try {
+    const create = destinationTools({ registry, ledger: new LockLedger() }, { get: () => undefined } as never).find((t) => t.name === 'adt_create_destination')!;
+    const exec = { signal: undefined, agent: { session: { header: { cwd: ws } } } } as never;
+    // Longer than the yaml emitter's default 80-column fold width. The folded
+    // continuation used to land at column 0 (the scalar is serialized on its
+    // own, then embedded after `    description: `), so the NEXT start failed
+    // with "Implicit keys need to be on a single line" — exactly what
+    // happened to the deloitte-kic workspace file on 2026-10-30.
+    const long = 'Deloitte GDC KIC S/4 (S4C), client 100, development/test system for ABAP creation tests';
+    await create.execute(
+      { name: 'kic', url: 'https://kic.example.com', description: long, username: 'DEV' } as never,
+      exec,
+    );
+    const raw = readFileSync(join(ws, '.dsh-abap-adt', 'destinations.yaml'), 'utf8');
+    const descriptionLine = raw
+      .split('\n')
+      .find((line) => !line.trim().startsWith('#') && line.includes('description:'));
+    assert.ok(descriptionLine, 'the description is written as a value line');
+    assert.match(descriptionLine!, /^\s+description: /, 'the value line is indented under the entry');
+    assert.equal(descriptionLine!.includes('ABAP creation tests'), true, 'the whole value stays on ONE line');
+    // The file must re-parse (this is what a DSH restart does).
+    const entry = await registry.require('kic', ws);
+    assert.equal(entry.description, long);
+  } finally {
+    await registry.dispose();
+    rmSync(ws, { recursive: true, force: true });
+  }
+});
+
 test('adt_create_destination: policy knobs land in the entry policy block and take effect', async () => {
   const ws = mkdtempSync(join(tmpdir(), 'abap-adt-tool-'));
   const registry = await AdtRegistry.create({ ...builtinDefaults(), demo: false });

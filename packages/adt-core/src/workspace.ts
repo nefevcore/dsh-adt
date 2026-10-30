@@ -71,7 +71,13 @@ function workspaceFileHeader(profile: HostProfile | undefined): string {
 
 /** YAML-serialize one scalar (round-trip-safe quoting, e.g. "100" stays text). */
 function scalar(value: unknown): string {
-  return stringify(value).trim();
+  // `lineWidth: 0` disables the YAML emitter's default 80-column folding.
+  // Without it a long scalar is folded onto a continuation line with NO
+  // indentation; embedded as `    description: …` that continuation lands at
+  // column 0 and the whole file stops parsing ("Implicit keys need to be on a
+  // single line") — the next start after writing a long description failed
+  // exactly that way (deloitte-kic workspace file, 2026-10-30).
+  return stringify(value, { lineWidth: 0 }).trim();
 }
 
 /**
