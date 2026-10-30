@@ -425,7 +425,9 @@ test('structured editors: MSAG / DOMA / DTEL / TTYP read-modify-write', async ()
   assert.equal(msagWritten.data.description, 'Updated message class');
   assert.deepEqual(msagWritten.data.messages.map((m) => m.number), ['001', '004']);
 
-  // DOMA — patch length + replace fixed values.
+  // DOMA — patch length + replace fixed values (numeric values are sent
+  // zero-padded to 6 digits, like the ADT domain editor: a real S/4 backend
+  // stores an unpadded "4" as 000000).
   const doma = await c.readStructure('/sap/bc/adt/ddic/domains/zdoma_demo', 'DOMA');
   assert.equal(doma.properties.datatype, 'CHAR');
   assert.deepEqual(doma.fixedValues.map((f) => f.low), ['AA', 'BB']);
@@ -436,7 +438,7 @@ test('structured editors: MSAG / DOMA / DTEL / TTYP read-modify-write', async ()
       { low: 'CC', description: 'Gamma mode' },
     ],
   });
-  assert.equal(domaWritten.data.properties.length, '4');
+  assert.equal(domaWritten.data.properties.length, '000004');
   assert.deepEqual(domaWritten.data.fixedValues.map((f) => f.low), ['AA', 'CC']);
 
   // DTEL — patch a label, keep the domain reference.

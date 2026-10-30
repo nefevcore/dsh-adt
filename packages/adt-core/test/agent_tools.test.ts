@@ -215,7 +215,9 @@ test('adt_read_structure / adt_write_structure: structured editors with policy',
   assert.equal(written.data.description, 'Patched by test');
   assert.deepEqual(written.data.messages.map((m: { number: string }) => m.number), ['001', '009']);
 
-  // DOMA properties/fixedValues round-trip.
+  // DOMA properties/fixedValues round-trip. Numeric values travel zero-padded
+  // to 6 digits, exactly like the ADT domain editor (an unpadded "3" is
+  // stored as 000000 by a real S/4 backend — deloitte-kic verified).
   const domaWritten = await by.get('adt_write_structure')!.execute(
     {
       name: 'ZDOMA_DEMO',
@@ -225,7 +227,7 @@ test('adt_read_structure / adt_write_structure: structured editors with policy',
     },
     exec,
   );
-  assert.equal((domaWritten.data.properties as Record<string, string>).length, '3');
+  assert.equal((domaWritten.data.properties as Record<string, string>).length, '000003');
   assert.equal((domaWritten.data.fixedValues as Array<{ low: string }>).length, 1);
 
   // Source objects are rejected with a pointer to adt_read_object.
