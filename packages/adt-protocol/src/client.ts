@@ -20,7 +20,7 @@ import { randomUUID } from 'node:crypto';
 import { ADT_BASE as ADT_BASE_PATH, ENDPOINTS, MEDIA, toQuery, type AdtQueryParams } from './endpoints.js';
 import { attr, child, children, childText, parseXml, type XmlNode } from './xml.js';
 import { parseStructure, patchStructureXml, structureMediaType } from './structure.js';
-import { generateTableDdl, type AdtCreateTableRequest } from './tableddl.js';
+import { ddicNameProblem, generateTableDdl, type AdtCreateTableRequest } from './tableddl.js';
 import { parseSymbolsSource, parseSelectionsSource, parseHeadingsSource, type AdtTextElements } from './textelements.js';
 import type {
   AdtActivationItem,
@@ -376,139 +376,165 @@ export class AdtClient {
       options;
     const needsCsrf = !noCsrf && method !== 'GET';
     let csrf = needsCsrf ? await this.ensureCsrfToken(signal) : undefined;
+    const uppercasedMethod = method.toUpperCase();
+    // Replay budget for failures that provably did NOT reach the application
+    // server (SAP ICM 502/503/504, the web dispatcher's HTML "Service cannot
+    // be reached" page) plus transport resets on IDEMPOTENT verbs. Observed
+    // on deloitte-kic S4C (2026-10-30): roughly one call in three failed with
+    // 503 / "fetch failed" / a dispatcher 404 HTML page and succeeded on the
+    // immediate retry — a single dead call used to cost the whole tool turn.
+    const maxTransientAttempts = raw ? 1 : TRANSIENT_ATTEMPTS;
 
     for (let attempt = 0; attempt < 2; attempt++) {
-      const reqHeaders: Record<string, string> = {
-        Accept: accept ?? 'application/xml',
-        'sap-adt-connection-id': this.connectionId,
-        ...(stateful ? { 'x-sap-adt-sessiontype': 'stateful' } : {}),
-        ...headers,
-      };
-      if (this.destination.auth.type === 'basic') {
-        reqHeaders.Authorization = `Basic ${Buffer.from(
-          `${this.destination.auth.username}:${this.destination.auth.password}`,
-        ).toString('base64')}`;
-      }
-      const cookie = this.cookieHeader();
-      if (cookie) reqHeaders.Cookie = cookie;
-      if (body !== undefined) {
-        reqHeaders['Content-Type'] = contentType ?? MEDIA.source;
-      }
-      if (csrf) reqHeaders['X-CSRF-Token'] = csrf;
-
-      const controller = new AbortController();
-      const timerMs = timeoutMs ?? this.destination.timeoutMs ?? 60_000;
-      const timer = setTimeout(() => controller.abort(), timerMs);
-      // Link the caller's cooperative-cancellation signal: whichever fires
-      // first (timeout or abort) cancels the fetch. The listener is removed
-      // EXPLICITLY once the request settles — on the success path the
-      // caller's long-lived session signal never aborts, so neither `once`
-      // nor the `signal` listener option would ever fire and the listener
-      // (plus its closure) would accumulate on every request (audit H3).
-      let unlinkCallerSignal: (() => void) | undefined;
-      if (signal) {
-        if (signal.aborted) controller.abort(signal.reason);
-        else {
-          const onCallerAbort = (): void => controller.abort(signal!.reason);
-          signal.addEventListener('abort', onCallerAbort, { once: true });
-          unlinkCallerSignal = (): void => signal!.removeEventListener('abort', onCallerAbort);
-        }
-      }
-      // The timer and the caller-signal link stay armed until the response
-      // BODY has been consumed (audit M8): previously they were torn down
-      // right after the headers arrived, letting a slow body hang for
-      // undici's default 300 s bodyTimeout regardless of `timeoutMs`.
-      const cleanup = (): void => {
-        clearTimeout(timer);
-        unlinkCallerSignal?.();
-        unlinkCallerSignal = undefined;
-      };
-      let response: Response;
-      try {
-        const init: RequestInit = {
-          method,
-          headers: reqHeaders,
-          body,
-          signal: controller.signal,
-          redirect: 'follow',
+      let sessionRetry = false;
+      for (let transient = 0; ; transient++) {
+        const reqHeaders: Record<string, string> = {
+          Accept: accept ?? 'application/xml',
+          'sap-adt-connection-id': this.connectionId,
+          ...(stateful ? { 'x-sap-adt-sessiontype': 'stateful' } : {}),
+          ...headers,
         };
-        // Self-signed / private-CA systems: disable TLS verification per
-        // destination (undici dispatcher, lazily loaded).
-        if (this.destination.strictSSL === false) {
-          const dispatcher = await getInsecureTlsDispatcher();
-          if (dispatcher) (init as { dispatcher?: unknown }).dispatcher = dispatcher;
+        if (this.destination.auth.type === 'basic') {
+          reqHeaders.Authorization = `Basic ${Buffer.from(
+            `${this.destination.auth.username}:${this.destination.auth.password}`,
+          ).toString('base64')}`;
         }
-        response = await this.fetchImpl(this.buildUrl(path), init);
-      } catch (cause) {
-        cleanup();
-        if (controller.signal.aborted && signal?.aborted) {
-          throw new AdtError(`ADT ${method} ${path} aborted: ${(cause as Error).message ?? cause}`);
+        const cookie = this.cookieHeader();
+        if (cookie) reqHeaders.Cookie = cookie;
+        if (body !== undefined) {
+          reqHeaders['Content-Type'] = contentType ?? MEDIA.source;
         }
-        if (controller.signal.aborted) {
-          throw new AdtError(`ADT ${method} ${path} timed out after ${timerMs} ms`);
-        }
-        throw new AdtError(`ADT request failed: ${(cause as Error).message}`);
-      }
+        if (csrf) reqHeaders['X-CSRF-Token'] = csrf;
 
-      this.storeCookies(response.headers);
+        const controller = new AbortController();
+        const timerMs = timeoutMs ?? this.destination.timeoutMs ?? 60_000;
+        const timer = setTimeout(() => controller.abort(), timerMs);
+        // Link the caller's cooperative-cancellation signal: whichever fires
+        // first (timeout or abort) cancels the fetch. The listener is removed
+        // EXPLICITLY once the request settles — on the success path the
+        // caller's long-lived session signal never aborts, so neither `once`
+        // nor the `signal` listener option would ever fire and the listener
+        // (plus its closure) would accumulate on every request (audit H3).
+        let unlinkCallerSignal: (() => void) | undefined;
+        if (signal) {
+          if (signal.aborted) controller.abort(signal.reason);
+          else {
+            const onCallerAbort = (): void => controller.abort(signal!.reason);
+            signal.addEventListener('abort', onCallerAbort, { once: true });
+            unlinkCallerSignal = (): void => signal!.removeEventListener('abort', onCallerAbort);
+          }
+        }
+        // The timer and the caller-signal link stay armed until the response
+        // BODY has been consumed (audit M8): previously they were torn down
+        // right after the headers arrived, letting a slow body hang for
+        // undici's default 300 s bodyTimeout regardless of `timeoutMs`.
+        const cleanup = (): void => {
+          clearTimeout(timer);
+          unlinkCallerSignal?.();
+          unlinkCallerSignal = undefined;
+        };
+        let response: Response;
+        try {
+          const init: RequestInit = {
+            method,
+            headers: reqHeaders,
+            body,
+            signal: controller.signal,
+            redirect: 'follow',
+          };
+          // Self-signed / private-CA systems: disable TLS verification per
+          // destination (undici dispatcher, lazily loaded).
+          if (this.destination.strictSSL === false) {
+            const dispatcher = await getInsecureTlsDispatcher();
+            if (dispatcher) (init as { dispatcher?: unknown }).dispatcher = dispatcher;
+          }
+          response = await this.fetchImpl(this.buildUrl(path), init);
+        } catch (cause) {
+          cleanup();
+          if (controller.signal.aborted && signal?.aborted) {
+            throw new AdtError(`ADT ${method} ${path} aborted: ${(cause as Error).message ?? cause}`);
+          }
+          // A transport reset / dropped connection / slow answer is retried
+          // for IDEMPOTENT verbs only — replaying a POST could create the
+          // object twice.
+          if (transient + 1 < maxTransientAttempts && isIdempotentMethod(uppercasedMethod)) {
+            await sleep(transientBackoff(transient), signal);
+            continue;
+          }
+          if (controller.signal.aborted) {
+            throw new AdtError(`ADT ${method} ${path} timed out after ${timerMs} ms`);
+          }
+          throw new AdtError(`ADT request failed: ${(cause as Error).message}`);
+        }
 
-      if (!raw && !response.ok) {
-        // Error bodies are read inside the same window too, but a read
-        // failure degrades to an empty error body (as before) — the HTTP
-        // status is the more useful signal.
-        let text = '';
+        this.storeCookies(response.headers);
+
+        if (!raw && !response.ok) {
+          // Error bodies are read inside the same window too, but a read
+          // failure degrades to an empty error body (as before) — the HTTP
+          // status is the more useful signal.
+          let text = '';
+          try {
+            text = await response.text();
+          } catch {
+            text = '';
+          }
+          cleanup();
+          // 502/503/504 and the dispatcher's HTML error page mean the request
+          // never reached an app server, so replaying even a POST is safe.
+          if (transient + 1 < maxTransientAttempts && isTransientFailure(response.status, text)) {
+            await sleep(transientBackoff(transient), signal);
+            continue;
+          }
+          const messages = parseErrorBody(text);
+          const detail = messages.map((m) => `${m.severity}: ${m.text}`).join(' | ');
+          const csrfHint = (response.headers.get('x-csrf-token') ?? '').toLowerCase() === 'required';
+          const csrfError = /csrf/i.test(text);
+          const sessionLost = response.status === 401 && method !== 'GET';
+          if ((csrfRequired(response.status, csrfHint, csrfError) || sessionLost) && attempt === 0) {
+            // Session/token was rejected; refresh and retry once. A failure of
+            // the refresh probe must NOT mask the original 401/403 (audit P3).
+            this.resetSession();
+            try {
+              csrf = await this.ensureCsrfToken(signal);
+            } catch (refreshError) {
+              throw new AdtError(
+                `ADT ${method} ${path} -> HTTP ${response.status} (session rejected; token refresh also failed: ` +
+                  `${(refreshError as Error).message})`,
+                response.status,
+              );
+            }
+            sessionRetry = true;
+            break;
+          }
+          throw new AdtError(
+            `ADT ${method} ${path} -> HTTP ${response.status}${detail ? `: ${detail}` : ''}`,
+            response.status,
+            messages,
+            text,
+          );
+        }
+
+        // Success body — read inside the timeout window; a body that stalls
+        // past `timerMs` (or a session abort) fails the whole request instead
+        // of silently returning an empty source.
+        let text: string;
         try {
           text = await response.text();
-        } catch {
-          text = '';
-        }
-        cleanup();
-        const messages = parseErrorBody(text);
-        const detail = messages.map((m) => `${m.severity}: ${m.text}`).join(' | ');
-        const csrfHint = (response.headers.get('x-csrf-token') ?? '').toLowerCase() === 'required';
-        const csrfError = /csrf/i.test(text);
-        const sessionLost = response.status === 401 && method !== 'GET';
-        if ((csrfRequired(response.status, csrfHint, csrfError) || sessionLost) && attempt === 0) {
-          // Session/token was rejected; refresh and retry once. A failure of
-          // the refresh probe must NOT mask the original 401/403 (audit P3).
-          this.resetSession();
-          try {
-            csrf = await this.ensureCsrfToken(signal);
-          } catch (refreshError) {
-            throw new AdtError(
-              `ADT ${method} ${path} -> HTTP ${response.status} (session rejected; token refresh also failed: ` +
-                `${(refreshError as Error).message})`,
-              response.status,
-            );
+        } catch (cause) {
+          if (controller.signal.aborted && signal?.aborted) {
+            throw new AdtError(`ADT ${method} ${path} aborted while reading the body: ${(cause as Error).message ?? cause}`);
           }
-          continue;
+          if (controller.signal.aborted) {
+            throw new AdtError(`ADT ${method} ${path} timed out after ${timerMs} ms while reading the response body`);
+          }
+          throw new AdtError(`ADT ${method} ${path}: reading the response body failed: ${(cause as Error).message}`);
+        } finally {
+          cleanup();
         }
-        throw new AdtError(
-          `ADT ${method} ${path} -> HTTP ${response.status}${detail ? `: ${detail}` : ''}`,
-          response.status,
-          messages,
-          text,
-        );
+        return { status: response.status, headers: response.headers, text };
       }
-
-      // Success body — read inside the timeout window; a body that stalls
-      // past `timerMs` (or a session abort) fails the whole request instead
-      // of silently returning an empty source.
-      let text: string;
-      try {
-        text = await response.text();
-      } catch (cause) {
-        if (controller.signal.aborted && signal?.aborted) {
-          throw new AdtError(`ADT ${method} ${path} aborted while reading the body: ${(cause as Error).message ?? cause}`);
-        }
-        if (controller.signal.aborted) {
-          throw new AdtError(`ADT ${method} ${path} timed out after ${timerMs} ms while reading the response body`);
-        }
-        throw new AdtError(`ADT ${method} ${path}: reading the response body failed: ${(cause as Error).message}`);
-      } finally {
-        cleanup();
-      }
-      return { status: response.status, headers: response.headers, text };
+      if (sessionRetry) continue;
     }
     // Unreachable: every attempt returns or throws, and the only `continue`
     // (CSRF/session retry) is guarded by `attempt === 0` — kept purely so
@@ -1634,6 +1660,14 @@ export class AdtClient {
     if (!endpoint) {
       return { success: false, messages: [{ severity: 'E', text: `Unsupported create type: ${request.type}` }] };
     }
+    // Fail fast on the reserved 2nd/3rd character of table/structure names
+    // instead of burning a create round-trip on the backend's 422.
+    if (category === 'TABL' || category === 'STRU') {
+      const nameProblem = ddicNameProblem(request.name);
+      if (nameProblem) {
+        throw new AdtError(`creating ${category} ${request.name.toUpperCase()}: ${nameProblem}`, 422);
+      }
+    }
     const query = this.baseQuery({
       ...(request.packageName ? { package: request.packageName } : {}),
       ...(request.transport ? { corrNr: request.transport } : {}),
@@ -1712,7 +1746,11 @@ export class AdtClient {
       path: `${ENDPOINTS.createByType.TABL()}${toQuery(query)}`,
       body,
       contentType: createContentType('TABL'),
-      accept: 'application/xml',
+      // REAL-SYSTEM EVIDENCE (deloitte-kic S4C, 2026-10-30): a bare
+      // `application/xml` Accept gets HTTP 406 "message content is not
+      // acceptable" on the tables collection — offer the collection's own
+      // media type (plus the create Object's content type), like createObject.
+      accept: `${createContentType('TABL')}, */*`,
       stateful: true,
       timeoutMs: 120_000,
       signal: options.signal,
@@ -2522,6 +2560,44 @@ function sleep(ms: number, signal?: AbortSignal): Promise<void> {
 
 function csrfRequired(status: number, headerHint: boolean, bodyHint: boolean): boolean {
   return (status === 403 && (headerHint || bodyHint)) || (status === 401 && bodyHint);
+}
+
+/**
+ * Replay budget for TRANSIENT failures (see `AdtClient.request`).
+ *
+ * Real-system evidence (deloitte-kic S4C, 2026-10-30): under load the SAP ICM
+ * / web dispatcher intermittently answers 503 "Service Not Available", a bare
+ * `fetch failed` (connection reset) or an HTML 404 "Service cannot be
+ * reached" for endpoints that are perfectly fine a second later. Roughly one
+ * call in three failed that way; each dead call aborted the whole tool turn.
+ */
+const TRANSIENT_ATTEMPTS = 3;
+const TRANSIENT_BACKOFF_MS = [250, 1200];
+
+/** Idempotent verbs may be replayed even after a TRANSPORT failure. */
+function isIdempotentMethod(method: string): boolean {
+  return method === 'GET' || method === 'HEAD' || method === 'PUT' || method === 'DELETE';
+}
+
+function transientBackoff(attempt: number): number {
+  return TRANSIENT_BACKOFF_MS[Math.min(attempt, TRANSIENT_BACKOFF_MS.length - 1)]!;
+}
+
+/** Does this error response look like an SAP gateway that never routed us? */
+function isTransientFailure(status: number, body: string): boolean {
+  if (status === 502 || status === 503 || status === 504) return true;
+  // The ICM / web dispatcher serves an HTML page when a service is not
+  // routable ("Service cannot be reached", "Service Not Available") — often
+  // with 404/500. ADT answers are always XML/plain text, so an HTML body on
+  // an endpoint means the request never reached an application server and a
+  // retry is safe even for POST.
+  const head = body.slice(0, 600).toLowerCase();
+  const html =
+    head.includes('<html') ||
+    head.includes('<!doctype html') ||
+    head.includes('service cannot be reached') ||
+    head.includes('service not available');
+  return html && (status === 404 || status === 500 || status === 501);
 }
 
 function escapeXml(text: string): string {
