@@ -2,12 +2,14 @@
  * B0 read-only capabilities (abap-atlas capability gap, 2026-12-30):
  *
  *   - adt_keyword_doc  (C9) — version-local ABAP/CDS/DCL language help
- *   - adt_element_info (D6) — element type/properties at a source position
- *                            or by dictionary full name
  *   - adt_format       (I7) — server pretty printer
  *   - adt_call         (A4) — read-only GET escape hatch under /sap/bc/adt
  *
- * All four are read-only (`access: 'read'`), need no policy gate and never
+ * D6 element information (former adt_element_info) moved into
+ * `adt_object_read {part:'elementInfo'}` (C1, docs/toolset-consolidation.md)
+ * — its engine now lives in fsops.ts.
+ *
+ * All are read-only (`access: 'read'`), need no policy gate and never
  * mutate SAP state. Live-verified on deloitte-kic (S4C), 2026-12-30.
  */
 import { defineTool } from '../tooldef.js';
@@ -97,77 +99,6 @@ export function b0Tools(deps: ToolDeps) {
         title: doc.title,
         text: truncated ? plain.slice(0, MAX) : plain,
         truncated: truncated || undefined,
-      };
-    },
-  });
-
-  const elementInfo = defineTool({
-    name: 'adt_element_info',
-    access: 'read',
-    description:
-      'Read the element information (editor hover / F2) of an ABAP element (D6): its type, length, data element, ' +
-      'visibility and signature properties. Two forms: (1) POSITION — `type` + `name` (or `objectUri`) with 1-based ' +
-      '`line` and `column` (the server reads the current source; an inline `source` may be passed for unsaved ' +
-      'text); (2) FULL NAME — `fullName` (e.g. `SFLIGHT.CARRID`), supported by newer backends. A position that ' +
-      'describes nothing (keyword/whitespace) answers `empty: true` — that is a verdict, not a failure.',
-    parameters: {
-      ...OBJECT_REF_PARAMS,
-      fullName: { type: 'string', description: 'Dictionary full name, e.g. SFLIGHT.CARRID (alternative to the position form).' },
-      line: { type: 'integer', description: 'Position form: 1-based line number.' },
-      column: { type: 'integer', description: 'Position form: 1-based column.' },
-      source: { type: 'string', description: 'Position form: source text to analyze instead of the active server source.' },
-      ...DESTINATION_PARAM,
-    },
-    output: {
-      schema: {
-        type: 'object',
-        additionalProperties: false,
-        properties: {
-          mode: { type: 'string', required: true },
-          name: { type: 'string' },
-          elementType: { type: 'string' },
-          properties: { type: 'object', additionalProperties: true, required: true },
-          empty: { type: 'boolean', required: true },
-          note: { type: 'string' },
-        },
-      },
-      render: (_args, value) => {
-        if (value.empty) return text(`${value.mode}: empty element info (nothing to describe at this position/name)`);
-        const lines = [
-          `${value.name ?? 'element'}${value.elementType ? ` (${value.elementType})` : ''} [${value.mode}]`,
-          ...Object.entries(value.properties).map(([k, v]) => `  ${k}: ${String(v)}`),
-        ];
-        return text(lines.join('\n'));
-      },
-    },
-    isConcurrencySafe: () => true,
-    execute: async (args, exec) => {
-      const entry = await registry.require(destinationOf(args), sessionCwd(exec));
-      const fullName = optStr(args.fullName);
-      if (fullName) {
-        const info = await entry.client.getElementInfoByFullName(fullName, { signal: exec.signal });
-        return {
-          mode: 'fullName',
-          name: info.name,
-          elementType: info.type,
-          properties: info.properties,
-          empty: Object.keys(info.properties).length === 0 && !info.name,
-        };
-      }
-      const line = Number(args.line);
-      const column = Number(args.column);
-      if (!Number.isInteger(line) || line < 1 || !Number.isInteger(column) || column < 1) {
-        throw new Error('adt_element_info: position form needs integer `line` and `column` (1-based), or pass `fullName`');
-      }
-      const ref = await resolveToolObject(entry.client, args, exec.signal);
-      const source = optStr(args.source) ?? (await entry.client.readSource(ref.uri, { signal: exec.signal })).source;
-      const info = await entry.client.getElementInfoAt(ref.uri, line, column, source, { signal: exec.signal });
-      return {
-        mode: 'position',
-        name: info.name,
-        elementType: info.type,
-        properties: info.properties,
-        empty: Object.keys(info.properties).length === 0 && !info.name,
       };
     },
   });
@@ -296,5 +227,5 @@ export function b0Tools(deps: ToolDeps) {
     },
   });
 
-  return [keywordDoc, elementInfo, format, call];
+  return [keywordDoc, format, call];
 }

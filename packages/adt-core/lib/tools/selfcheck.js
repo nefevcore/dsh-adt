@@ -46,7 +46,6 @@ const COVERED_TOOLS = new Set([
 export const UNPROBED_TOOLS = [
     'adt_activate',
     'adt_call',
-    'adt_element_info',
     'adt_format',
     'adt_keyword_doc',
     'adt_atc_exemption',

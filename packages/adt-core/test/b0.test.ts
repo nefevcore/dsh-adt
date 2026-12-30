@@ -95,17 +95,27 @@ test('adt_keyword_doc returns title and plain text', async () => {
   assert.match(String(res.text), /keyword documentation for SELECT/);
 });
 
-test('adt_element_info position and fullName modes', async () => {
-  const pos = await by.get('adt_element_info')!.execute(
-    { type: 'CLAS', name: 'ZCL_DEMO', line: 1, column: 1, source: 'CLASS zcl_demo DEFINITION.' },
+test('adt_object_read part elementInfo position and fullName modes (C1)', async () => {
+  const read = by.get('adt_object_read')!;
+  const pos = await read.execute(
+    { type: 'CLAS', name: 'ZCL_DEMO', part: 'elementInfo', line: 1, column: 1, source: 'CLASS zcl_demo DEFINITION.' },
     exec,
   );
   assert.equal(pos.mode, 'position');
+  assert.equal(pos.verb, 'read');
   assert.equal(pos.name, 'IV_A');
   assert.deepEqual(pos.properties, { visibility: 'local', abapType: 'TYPE I' });
-  const full = await by.get('adt_element_info')!.execute({ fullName: 'SFLIGHT.CARRID' }, exec);
+
+  const full = await read.execute({ part: 'elementInfo', fullName: 'SFLIGHT.CARRID' }, exec);
   assert.equal(full.mode, 'fullName');
+  assert.equal(full.verb, 'read');
   assert.equal(full.name, 'CARRID');
+
+  // Missing both forms → guidance, never a silent matrix card.
+  await assert.rejects(
+    () => read.execute({ part: 'elementInfo' }, exec),
+    /needs `fullName`.*or `type` \+ `name` \+ `line` \+ `column`/,
+  );
 });
 
 test('adt_format formats source and reports changed', async () => {

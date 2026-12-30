@@ -145,7 +145,51 @@ export function fsOpsTools(deps: ToolDeps, tools: Map<string, RoutableTool>) {
     return (await owner('adt_read_structure').execute({ ...args, kind: row.structureKind } as never, exec as never)) as Record<string, unknown>;
   };
 
+  /**
+   * part:'elementInfo' position form (D6, merged from adt_element_info — C1):
+   * element type / properties at a 1-based line+column of the object source
+   * (or the caller-supplied `source`). The engine is read-only, zero policy.
+   */
+  async function readElementInfo(args: Record<string, unknown>, exec: unknown): Promise<Record<string, unknown>> {
+    const signal = (exec as { signal?: AbortSignal }).signal;
+    const entry = await registry.require(destinationOf(args), sessionCwd(exec));
+    const line = Number(args.line);
+    const column = Number(args.column);
+    if (!Number.isInteger(line) || line < 1 || !Number.isInteger(column) || column < 1) {
+      throw new Error(
+        "adt_object_read: part 'elementInfo' position form needs integer `line` and `column` (1-based), or pass `fullName`",
+      );
+    }
+    const ref = await resolveToolObject(entry.client, args, signal);
+    const source = optStr(args.source) ?? (await entry.client.readSource(ref.uri, { signal })).source;
+    const info = await entry.client.getElementInfoAt(ref.uri, line, column, source, { signal });
+    return {
+      mode: 'position',
+      name: info.name,
+      elementType: info.type,
+      properties: info.properties,
+      empty: Object.keys(info.properties).length === 0 && !info.name,
+    };
+  }
+
+  /** part:'elementInfo' full-name form (D6): dictionary full name, e.g. SFLIGHT.CARRID. */
+  async function readElementInfoByFullName(args: Record<string, unknown>, exec: unknown): Promise<Record<string, unknown>> {
+    const signal = (exec as { signal?: AbortSignal }).signal;
+    const entry = await registry.require(destinationOf(args), sessionCwd(exec));
+    const fullName = optStr(args.fullName)!;
+    const info = await entry.client.getElementInfoByFullName(fullName, { signal });
+    return {
+      mode: 'fullName',
+      name: info.name,
+      elementType: info.type,
+      properties: info.properties,
+      empty: Object.keys(info.properties).length === 0 && !info.name,
+    };
+  }
+
   const engines: Record<string, EngineRouter | undefined> = {
+    // read: element information face (D6, C1 — merged from adt_element_info)
+    'read:elementInfo': readElementInfo,
     // read engines
     'read:structured': readStructured,
     'read:packageContent': async (args, exec) =>
@@ -419,7 +463,7 @@ export function fsOpsTools(deps: ToolDeps, tools: Map<string, RoutableTool>) {
     // to the textelements engine; 'meta' (D1) and 'outline' (D4) route
     // through the source-read engine, which serves those faces directly.
     const part = optStr(args.part) ?? 'source';
-    const PARTS = ['source', 'textelements', 'meta', 'outline', 'boStructure', 'validation', 'dynpro', 'cua', 'dependencies'];
+    const PARTS = ['source', 'textelements', 'meta', 'outline', 'boStructure', 'validation', 'dynpro', 'cua', 'dependencies', 'elementInfo'];
     if (!PARTS.includes(part)) {
       throw new Error(`adt_object_read: unknown part '${part}' (${PARTS.filter((p) => p !== 'source').join(', ')} or source)`);
     }
@@ -438,11 +482,13 @@ export function fsOpsTools(deps: ToolDeps, tools: Map<string, RoutableTool>) {
     const via =
       part === 'textelements'
         ? 'textelements'
-        : dynproWriteFace
-          ? 'dynpro'
-          : part === 'meta' || part === 'outline' || part === 'boStructure' || part === 'validation' || part === 'dynpro' || part === 'cua' || part === 'dependencies'
-            ? 'source'
-            : cell.via!;
+        : part === 'elementInfo'
+          ? 'elementInfo'
+          : dynproWriteFace
+            ? 'dynpro'
+            : part === 'meta' || part === 'outline' || part === 'boStructure' || part === 'validation' || part === 'dynpro' || part === 'cua' || part === 'dependencies'
+              ? 'source'
+              : cell.via!;
     if (part === 'source' && cell.status !== 'yes') throw new Error(fsUnsupportedMessage(verb, row.type));
     // part 'textelements' bypasses the matrix cell (it is a PROG-only face);
     // 'meta'/'outline'/'boStructure'/'validation'/'dynpro'/'cua' are the
@@ -543,7 +589,17 @@ export function fsOpsTools(deps: ToolDeps, tools: Map<string, RoutableTool>) {
         part: {
           type: 'string',
           description:
-            "Which face to read: 'source' (default — source/typed JSON/package content by type), 'textelements' (PROG/REPT: textpool rows I/S/H), 'meta' (object metadata attributes), 'outline' (declaration symbols with line numbers), 'boStructure' (BDEF: entities + enabled operations parsed from source), 'validation' (BDEF: read-only validation dry-run of the saved source), 'dynpro' (PROG + screen: classic Dynpro screen over the RFC toolkit), 'cua' (PROG: classic GUI statuses/titles/functions/menus over the RFC toolkit), or 'dependencies' (DDLS: CDS dependency graph).",
+            "Which face to read: 'source' (default — source/typed JSON/package content by type), 'textelements' (PROG/REPT: textpool rows I/S/H), 'meta' (object metadata attributes), 'outline' (declaration symbols with line numbers), 'boStructure' (BDEF: entities + enabled operations parsed from source), 'validation' (BDEF: read-only validation dry-run of the saved source), 'dynpro' (PROG + screen: classic Dynpro screen over the RFC toolkit), 'cua' (PROG: classic GUI statuses/titles/functions/menus over the RFC toolkit), 'elementInfo' (element information / F2 hover: type, length, data element, visibility and signature properties at a source position — `type`+`name`+`line`+`column` (+`source`), or by `fullName` like SFLIGHT.CARRID), or 'dependencies' (DDLS: CDS dependency graph).",
+        },
+        line: { type: 'integer', description: "part:'elementInfo': position form — 1-based line number." },
+        column: { type: 'integer', description: "part:'elementInfo': position form — 1-based column." },
+        fullName: {
+          type: 'string',
+          description: "part:'elementInfo': dictionary full name, e.g. SFLIGHT.CARRID (full-name form; no name needed).",
+        },
+        source: {
+          type: 'string',
+          description: "part:'elementInfo': position form — source text to analyze instead of the active server source.",
         },
         version: { type: 'string', description: 'active | inactive | saved | latest.' },
         context: { type: 'boolean', description: 'CLAS/INTF (P2): dependency-contract prologue.' },
@@ -567,10 +623,24 @@ export function fsOpsTools(deps: ToolDeps, tools: Map<string, RoutableTool>) {
             program: { type: 'string', description: 'textelements part: the main program name.' },
             elements: { type: 'array', items: { type: 'object', additionalProperties: true }, description: 'textelements part: textpool rows {id, key, entry, length?}.' },
             counts: { type: 'object', additionalProperties: true, description: 'textelements part: symbols/selections/headings tallies.' },
+            mode: { type: 'string', description: "elementInfo part: 'position' | 'fullName'." },
+            name: { type: 'string', description: 'elementInfo part: element name.' },
+            elementType: { type: 'string', description: 'elementInfo part: element type (e.g. VAR, DTF, CLAS/OOP).' },
+            properties: { type: 'object', additionalProperties: true, description: 'elementInfo part: type/length/data element/visibility/signature properties.' },
+            empty: { type: 'boolean', description: 'elementInfo part: true when the position/full name describes nothing (a verdict, not a failure).' },
+            note: { type: 'string' },
           },
         },
         render: (_args, value) => {
           if (value.matrixCard) return text(value.matrixCard as string);
+          if (value.mode === 'position' || value.mode === 'fullName') {
+            if (value.empty) return text(`${value.mode}: empty element info (nothing to describe at this position/name)`);
+            const lines = [
+              `${value.name ?? 'element'}${value.elementType ? ` (${value.elementType})` : ''} [${value.mode}]`,
+              ...Object.entries((value.properties ?? {}) as Record<string, unknown>).map(([k, v]) => `  ${k}: ${String(v)}`),
+            ];
+            return text(lines.join('\n'));
+          }
           if (value.verb === 'read' && value.elements !== undefined) {
             const counts = value.counts as { symbols?: number; selections?: number; headings?: number } | undefined;
             const lines = [
@@ -675,9 +745,25 @@ export function fsOpsTools(deps: ToolDeps, tools: Map<string, RoutableTool>) {
       },
       isConcurrencySafe: () => true,
       execute: async (args, exec) => {
-        // The matrix card: no name (and no verb-specific content args).
+        const part = optStr(args.part) ?? 'source';
+        const fullName = optStr(args.fullName);
+        // The matrix card: no name (and no read-part content args).
         if (optStr(args.name) === undefined) {
+          if (part === 'elementInfo') {
+            if (fullName) {
+              const result = await readElementInfoByFullName(args as Record<string, unknown>, exec);
+              return { ...result, verb: 'read' } as never;
+            }
+            throw new Error(
+              "adt_object_read: part 'elementInfo' needs `fullName` (full-name form) or `type` + `name` + `line` + `column` (position form)",
+            );
+          }
           return { matrixCard: renderFsMatrixCard() } as never;
+        }
+        // fullName takes precedence for the elementInfo part (no position form).
+        if (part === 'elementInfo' && fullName) {
+          const result = await readElementInfoByFullName(args as Record<string, unknown>, exec);
+          return { ...result, verb: 'read' } as never;
         }
         return route('read', args as Record<string, unknown>, exec) as never;
       },

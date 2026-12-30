@@ -62,7 +62,13 @@ export declare const REMOVED_E_GROUP_TOOLS: readonly string[];
  * `adt_log_read {source:'dump'|'gateway'}` (read-only, zero policy gate).
  */
 export declare const REMOVED_LOG_GROUP_TOOLS: readonly string[];
-/** Every name removed by the consolidation batches (C + D + E + log-read). */
+/**
+ * Toolset-consolidation batch (docs/toolset-consolidation.md, recommended
+ * tier C1–C3): small same-fact tools fold into existing aggregate faces —
+ * element info → adt_object_read {part:'elementInfo'}.
+ */
+export declare const REMOVED_TOOLSET_CONSOLIDATION_TOOLS: readonly string[];
+/** Every name removed by the consolidation batches (C + D + E + log-read + toolset C). */
 export declare const REMOVED_CONSOLIDATED_TOOLS: readonly string[];
 /** Old surface → new surface pointers for the consolidation batch. */
 export declare const CONSOLIDATION_MIGRATION: Readonly<Record<string, string>>;

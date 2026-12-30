@@ -136,12 +136,22 @@ export const REMOVED_LOG_GROUP_TOOLS: readonly string[] = [
   'adt_gateway_errors',
 ];
 
-/** Every name removed by the consolidation batches (C + D + E + log-read). */
+/**
+ * Toolset-consolidation batch (docs/toolset-consolidation.md, recommended
+ * tier C1–C3): small same-fact tools fold into existing aggregate faces —
+ * element info → adt_object_read {part:'elementInfo'}.
+ */
+export const REMOVED_TOOLSET_CONSOLIDATION_TOOLS: readonly string[] = [
+  'adt_element_info',
+];
+
+/** Every name removed by the consolidation batches (C + D + E + log-read + toolset C). */
 export const REMOVED_CONSOLIDATED_TOOLS: readonly string[] = [
   ...REMOVED_C_GROUP_TOOLS,
   ...REMOVED_D_GROUP_TOOLS,
   ...REMOVED_E_GROUP_TOOLS,
   ...REMOVED_LOG_GROUP_TOOLS,
+  ...REMOVED_TOOLSET_CONSOLIDATION_TOOLS,
 ];
 
 /** Old surface → new surface pointers for the consolidation batch. */
@@ -153,6 +163,7 @@ export const CONSOLIDATION_MIGRATION: Readonly<Record<string, string>> = {
   adt_get_dump: "adt_log_read {source:'dump', id, view?}",
   adt_dumps: "adt_log_read {source:'dump', user?, from?, to?, top?, skip?} (or {source:'dump', id, view?})",
   adt_gateway_errors: "adt_log_read {source:'gateway', user?, from?, to?, top?, skip?} (or {source:'gateway', id:'<type>/<transactionId>'})",
+  adt_element_info: "adt_object_read {part:'elementInfo', type?, name?, line, column, fullName?, source?}",
   adt_list_transports: 'adt_transports {allUsers?, status?}',
   adt_get_transport: 'adt_transports {number}',
   adt_debug_session: "adt_debug {action:'listen'|'status'|'detach'}",
