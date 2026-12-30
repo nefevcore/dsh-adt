@@ -97,6 +97,48 @@ export function outlineOf(source) {
     return out;
 }
 /**
+ * Parse the pipe-delimited rows the Z_ADT_CUA_READ wrapper FM returns
+ * (RS_CUA_INTERNAL_FETCH) into structured CUA objects.
+ */
+export function parseCuaTables(raw) {
+    const rows = (v) => (Array.isArray(v) ? v.map(String) : []);
+    const statuses = rows(raw.ET_STATUS).map((line) => {
+        const [code, modal, buttonCode, actCode, pfkCode, ctxCode] = line.split('|');
+        return {
+            code: code ?? '',
+            modal: modal ?? '',
+            buttonCode: buttonCode ?? '',
+            actCode: actCode ?? '',
+            pfkCode: pfkCode ?? '',
+            ctxCode: ctxCode ?? '',
+        };
+    });
+    const titles = rows(raw.ET_TITLES).map((line) => {
+        const [code, text] = line.split('|');
+        return { code: code ?? '', text: text ?? '' };
+    });
+    const functions = rows(raw.ET_FUNCTIONS).map((line) => {
+        const [code, type, textNo, iconId, funText, infoText, iconText] = line.split('|');
+        return {
+            code: code ?? '',
+            type: type ?? '',
+            textNo: textNo ?? '',
+            iconId: iconId ?? '',
+            funText: funText ?? '',
+            infoText: infoText ?? '',
+            iconText: iconText ?? '',
+        };
+    });
+    const menus = rows(raw.ET_MENUS).map((line) => {
+        const [code, text, textType] = line.split('|');
+        return { code: code ?? '', text: text ?? '', textType: textType ?? '' };
+    });
+    const messages = Array.isArray(raw.ET_MESSAGES)
+        ? raw.ET_MESSAGES.map((m) => String(m.MESSAGE ?? m.message ?? '')).filter(Boolean)
+        : [];
+    return { statuses, titles, functions, menus, messages };
+}
+/**
  * Local BO structure of a BDEF source (F9 fallback/implementation):
  * `define behavior for <Entity> [alias <Alias>]` blocks and their enabled
  * standard operations (create/update/delete/read/lock/authorization).
@@ -206,7 +248,7 @@ export function readTools(deps, ctx) {
             },
             part: {
                 type: 'string',
-                description: "Read face: 'source' (default), 'meta' (object metadata attributes) or 'outline' (local symbol table with line numbers).",
+                description: "Read face: 'source' (default), 'meta' (object metadata attributes), 'outline' (local symbol table with line numbers), or the classic GUI faces 'dynpro' (PROG + screen, needs a bridge destination) / 'cua' (PROG GUI statuses/titles/functions/menus, needs a bridge destination).",
             },
             version: {
                 type: 'string',
@@ -216,6 +258,7 @@ export function readTools(deps, ctx) {
             packageName: { type: 'string', description: "part:'validation' — BDEF package (defaults to the object's package or $TMP)." },
             targetName: { type: 'string', description: "part:'validation' — validate the saved source under a NEW name (pre-create dry-run); defaults to the object's own name (an existing name answers 'already exists')." },
             screen: { type: 'string', description: "part:'dynpro' — classic Dynpro screen number (e.g. 0100); requires a bridge destination with the ZADT_RFC_TOOLS FM installed." },
+            // part:'cua' has no extra parameter — the object's name is the program.
             ...DESTINATION_PARAM,
         },
         output: {
@@ -290,9 +333,26 @@ export function readTools(deps, ctx) {
                         description: "part:'dynpro' — classic Dynpro screen read over the RFC toolkit.",
                         additionalProperties: true,
                     },
+                    cua: {
+                        type: 'object',
+                        description: "part:'cua' — classic GUI statuses/titles/functions/menus (CUA) read over the RFC toolkit.",
+                        additionalProperties: true,
+                    },
                 },
             },
             render: (_args, value) => {
+                if (value.cua !== undefined && typeof value.cua === 'object') {
+                    const cua = value.cua;
+                    const lines = [
+                        `CUA of ${String(value.name)}: ${cua.found ? 'found' : 'NOT FOUND'}` +
+                            `${cua.masterLanguage ? ` (master language ${cua.masterLanguage})` : ''}`,
+                        ...(cua.statuses ?? []).map((s) => `- status ${s.code}${s.modal ? ` [${s.modal}]` : ''}`),
+                        ...(cua.titles ?? []).map((t) => `- title ${t.code}: ${t.text}`),
+                        ...(cua.functions ?? []).map((f) => `- function ${f.code}${f.funText ? `: ${f.funText}` : ''}`),
+                        ...((cua.messages ?? []).length ? [`messages: ${JSON.stringify(cua.messages)}`] : []),
+                    ];
+                    return text(lines.join('\n'));
+                }
                 const windowed = value.startLine > 1 || value.endLine < value.totalLines;
                 const header = `${value.name} (${typeLabel(value.type)}) — ${value.uri}` +
                     (value.method ? ` [method ${value.method} · lines ${value.startLine}..${value.endLine} of ${value.totalLines}]` : windowed ? ` [lines ${value.startLine}..${value.endLine} of ${value.totalLines}]` : '');
@@ -426,6 +486,24 @@ export function readTools(deps, ctx) {
                     },
                 };
             }
+            if (part === 'cua') {
+                const raw = await registry.callRfcFm(entry.config.name, 'Z_ADT_CUA_READ', { IV_PROGRAM: ref.name.toUpperCase() }, sessionCwd(exec));
+                const parsedCua = parseCuaTables(raw);
+                return {
+                    uri: ref.uri,
+                    name: ref.name,
+                    type: ref.type,
+                    source: '',
+                    startLine: 1,
+                    endLine: 0,
+                    totalLines: 0,
+                    cua: {
+                        found: String(raw.EV_FOUND ?? '') === 'X',
+                        masterLanguage: raw.EV_MASTER_LANGUAGE === undefined ? '' : String(raw.EV_MASTER_LANGUAGE),
+                        ...parsedCua,
+                    },
+                };
+            }
             if (part === 'boStructure') {
                 const bdefSource = (await entry.client.readSource(ref.uri, { signal: exec.signal })).source;
                 const boStructure = boStructureOf(bdefSource);
@@ -474,7 +552,7 @@ export function readTools(deps, ctx) {
                 };
             }
             if (part !== 'source') {
-                throw new Error(`adt_read_object: unknown part '${part}' (source, meta, outline, boStructure, validation or textelements)`);
+                throw new Error(`adt_read_object: unknown part '${part}' (source, meta, outline, boStructure, validation, dynpro, cua or textelements)`);
             }
             // ---- version selection (D3) -----------------------------------------
             const versionArg = typeof args.version === 'string' && args.version ? args.version : undefined;

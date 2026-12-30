@@ -33,6 +33,47 @@ export interface BoEntity {
     alias?: string;
     operations: string[];
 }
+/** One GUI status of a classic CUA interface (RSMPE_STAT). */
+export interface CuaStatus {
+    code: string;
+    modal: string;
+    buttonCode: string;
+    actCode: string;
+    pfkCode: string;
+    ctxCode: string;
+}
+/** One GUI title of a classic CUA interface (RSMPE_TITT). */
+export interface CuaTitle {
+    code: string;
+    text: string;
+}
+/** One GUI function of a classic CUA interface (RSMPE_FUNT). */
+export interface CuaFunction {
+    code: string;
+    type: string;
+    textNo: string;
+    iconId: string;
+    funText: string;
+    infoText: string;
+    iconText: string;
+}
+/** One menu entry of a classic CUA interface (RSMPE_MNLT). */
+export interface CuaMenu {
+    code: string;
+    text: string;
+    textType: string;
+}
+/**
+ * Parse the pipe-delimited rows the Z_ADT_CUA_READ wrapper FM returns
+ * (RS_CUA_INTERNAL_FETCH) into structured CUA objects.
+ */
+export declare function parseCuaTables(raw: Record<string, unknown>): {
+    statuses: CuaStatus[];
+    titles: CuaTitle[];
+    functions: CuaFunction[];
+    menus: CuaMenu[];
+    messages: string[];
+};
 /**
  * Local BO structure of a BDEF source (F9 fallback/implementation):
  * `define behavior for <Entity> [alias <Alias>]` blocks and their enabled

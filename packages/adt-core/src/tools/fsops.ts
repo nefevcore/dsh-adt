@@ -33,9 +33,46 @@ import {
   type FsVerb,
 } from '../fsmatrix.js';
 import { typeRegistryRow } from '../typeregistry.js';
-import { DESTINATION_PARAM, destinationOf, optStr, sessionCwd, text, type ToolDeps } from './common.js';
+import { DESTINATION_PARAM, assertObjectEditable, destinationOf, optStr, resolveToolObject, sessionCwd, text, type ToolDeps } from './common.js';
 import { renderStructure } from './structure.js';
 import type { RoutableTool } from './crud.js';
+
+/** Normalize a screen number to 4 digits (0100); refuse anything non-numeric. */
+function normalizeScreen(value: string | undefined): string {
+  const raw = (value ?? '').trim();
+  if (!/^\d{1,4}$/.test(raw)) {
+    throw new Error("screen must be a 1-4 digit classic Dynpro screen number (e.g. 0100)");
+  }
+  return raw.padStart(4, '0');
+}
+
+/**
+ * Convert dynpro field specs to the wrapper FM's pipe rows
+ * (`line|column|name|type|length|text|pushFcode`). Accepts either the pipe string
+ * itself or `{line, column, name, type, length, text, pushFcode}` objects.
+ */
+export function dynproFieldLines(input: unknown): string[] {
+  if (!Array.isArray(input)) return [];
+  return input.map((f) => {
+    if (typeof f === 'string') return f;
+    const o = (f ?? {}) as Record<string, unknown>;
+    const str = (k: string): string => (o[k] === undefined || o[k] === null ? '' : String(o[k]));
+    return [str('line'), str('column'), str('name'), str('type') || 'TEXT', str('length'), str('text'), str('pushFcode')].join('|');
+  });
+}
+
+/** Flatten BAPIRET2 message rows into readable one-liners. */
+function rfcMessages(value: unknown): string[] {
+  if (!Array.isArray(value)) return [];
+  return (value as Array<Record<string, unknown>>)
+    .map((m) => {
+      const type = String(m.TYPE ?? m.type ?? '').trim();
+      const num = String(m.NUMBER ?? m.number ?? '').trim();
+      const msg = String(m.MESSAGE ?? m.message ?? '').trim();
+      return [type, num && !/^0+$/.test(num) ? num : '', msg].filter(Boolean).join(' ').trim();
+    })
+    .filter(Boolean);
+}
 
 /** Per-(verb, via) engine router — one per landed engine. */
 type EngineRouter = (args: Record<string, unknown>, exec: unknown) => Promise<Record<string, unknown>>;
@@ -162,7 +199,122 @@ export function fsOpsTools(deps: ToolDeps, tools: Map<string, RoutableTool>) {
     // delete: the generic deletion service (independent of write/edit cells).
     'delete:delete': async (args, exec) =>
       owner('adt_delete_object').execute(args as never, exec as never) as never,
+    // classic Dynpro screen faces over the RFC toolkit (bridge destination,
+    // whitelisted wrapper FMs in $TMP group ZADT_RFC_TOOLS — docs/tool-reference.md §14).
+    'write:dynpro': writeDynpro,
+    'delete:dynpro': deleteDynpro,
   };
+
+  /**
+   * part:'dynpro' write — create or (with override:true) replace one classic
+   * screen on an existing PROG via Z_ADT_DYNPRO_WRITE (RPY_DYNPRO_INSERT).
+   * The program's package goes through the same fail-closed edit policy as
+   * every other write; the screen is read back with Z_ADT_DYNPRO_READ.
+   */
+  async function writeDynpro(args: Record<string, unknown>, exec: unknown): Promise<Record<string, unknown>> {
+    const signal = (exec as { signal?: AbortSignal }).signal;
+    const row = typeRegistryRow((optStr(args.type) ?? '').toUpperCase());
+    if (!row || row.type !== 'PROG') {
+      throw new Error("adt_object_write: part 'dynpro' is implemented for PROG only");
+    }
+    const name = (optStr(args.name) ?? '').toUpperCase();
+    const screen = normalizeScreen(optStr(args.screen));
+    const spec = (args.dynpro && typeof args.dynpro === 'object' ? args.dynpro : {}) as Record<string, unknown>;
+    const entry = await registry.require(destinationOf(args), sessionCwd(exec));
+    const ref = await resolveToolObject(entry.client, { type: row.adtType, name }, signal, {
+      strict: true,
+      toolName: 'adt_object_write (dynpro)',
+    });
+    await assertObjectEditable(entry, ref, {
+      toolName: 'adt_object_write (dynpro)',
+      packageHint: optStr(args.packageName),
+      signal,
+    });
+    const override = args.override === true || args.override === 'true';
+    const raw = await registry.callRfcFm(
+      entry.config.name,
+      'Z_ADT_DYNPRO_WRITE',
+      {
+        IV_PROGRAM: name,
+        IV_SCREEN: screen,
+        IV_DESCRIPTION: optStr(spec.description) ?? optStr(args.description) ?? '',
+        IV_TYPE: optStr(spec.type) ?? 'N',
+        IV_NEXTSCREEN: optStr(spec.nextScreen) ?? '',
+        IV_LINES: Number(spec.lines) || 0,
+        IV_COLUMNS: Number(spec.columns) || 0,
+        IV_OVERWRITE: override ? 'X' : '',
+        IT_FIELDS: dynproFieldLines(spec.fields),
+        IT_FLOW: Array.isArray(spec.flow) ? spec.flow.map((l) => String(l)) : [],
+      },
+      sessionCwd(exec),
+    );
+    const messages = rfcMessages(raw.EV_MESSAGES ?? raw.ET_MESSAGES);
+    if (String(raw.EV_WRITTEN ?? '') !== 'X') {
+      throw new Error(
+        `adt_object_write: dynpro ${name}/${screen} was not written${messages.length ? `: ${messages.join('; ')}` : ''}`,
+      );
+    }
+    const back = await registry.callRfcFm(
+      entry.config.name,
+      'Z_ADT_DYNPRO_READ',
+      { IV_PROGRAM: name, IV_SCREEN: screen },
+      sessionCwd(exec),
+    );
+    return {
+      name,
+      screen,
+      created: !override,
+      overridden: override,
+      activated: true,
+      via: 'dynpro',
+      dynpro: {
+        screen,
+        found: String(back.EV_FOUND ?? '') === 'X',
+        description: back.EV_DESCRIPTION === undefined ? '' : String(back.EV_DESCRIPTION),
+        type: back.EV_TYPE === undefined ? '' : String(back.EV_TYPE),
+        nextScreen: back.EV_NEXTSCREEN === undefined ? '' : String(back.EV_NEXTSCREEN),
+        lines: Number(back.EV_LINES) || 0,
+        columns: Number(back.EV_COLUMNS) || 0,
+        fieldCount: Array.isArray(back.ET_FIELDS) ? back.ET_FIELDS.length : 0,
+        flowLines: Array.isArray(back.ET_FLOW) ? back.ET_FLOW.length : 0,
+      },
+      messages,
+    };
+  }
+
+  /** part:'dynpro' delete — remove one classic screen via Z_ADT_DYNPRO_DELETE (RS_SCRP_DELETE). */
+  async function deleteDynpro(args: Record<string, unknown>, exec: unknown): Promise<Record<string, unknown>> {
+    const signal = (exec as { signal?: AbortSignal }).signal;
+    const row = typeRegistryRow((optStr(args.type) ?? '').toUpperCase());
+    if (!row || row.type !== 'PROG') {
+      throw new Error("adt_object_delete: part 'dynpro' is implemented for PROG only");
+    }
+    const name = (optStr(args.name) ?? '').toUpperCase();
+    const screen = normalizeScreen(optStr(args.screen));
+    const entry = await registry.require(destinationOf(args), sessionCwd(exec));
+    const ref = await resolveToolObject(entry.client, { type: row.adtType, name }, signal, {
+      strict: true,
+      toolName: 'adt_object_delete (dynpro)',
+    });
+    await assertObjectEditable(entry, ref, {
+      toolName: 'adt_object_delete (dynpro)',
+      packageHint: optStr(args.packageName),
+      signal,
+    });
+    const raw = await registry.callRfcFm(
+      entry.config.name,
+      'Z_ADT_DYNPRO_DELETE',
+      { IV_PROGRAM: name, IV_SCREEN: screen },
+      sessionCwd(exec),
+    );
+    const messages = rfcMessages(raw.EV_MESSAGES ?? raw.ET_MESSAGES);
+    if (String(raw.EV_DELETED ?? '') !== 'X') {
+      throw new Error(
+        `adt_object_delete: dynpro ${name}/${screen} was not deleted${messages.length ? `: ${messages.join('; ')}` : ''}`,
+      );
+    }
+    return { name, screen, deleted: true, via: 'dynpro', dynpro: { screen, deleted: true }, messages };
+  }
 
   /** Placeholder router for engines whose commit has not landed. */
   function frameworkPendingRouter(label: string): EngineRouter {
@@ -195,24 +347,35 @@ export function fsOpsTools(deps: ToolDeps, tools: Map<string, RoutableTool>) {
     // to the textelements engine; 'meta' (D1) and 'outline' (D4) route
     // through the source-read engine, which serves those faces directly.
     const part = optStr(args.part) ?? 'source';
-    const PARTS = ['source', 'textelements', 'meta', 'outline', 'boStructure', 'validation', 'dynpro'];
+    const PARTS = ['source', 'textelements', 'meta', 'outline', 'boStructure', 'validation', 'dynpro', 'cua'];
     if (!PARTS.includes(part)) {
       throw new Error(`adt_object_read: unknown part '${part}' (${PARTS.filter((p) => p !== 'source').join(', ')} or source)`);
     }
-    if (part !== 'source' && verb !== 'read') {
+    // 'dynpro' is the one classic-GUI face that is writable (adt_object_write /
+    // adt_object_delete over the RFC toolkit); every other part is read-only.
+    const dynproWriteFace = part === 'dynpro' && (verb === 'write' || verb === 'delete');
+    if (part !== 'source' && !dynproWriteFace && verb !== 'read') {
+      if (part === 'dynpro' && verb === 'edit') {
+        throw new Error(
+          "adt_object_edit: part 'dynpro' is not an edit face — use adt_object_write with part:'dynpro' and override:true to replace a screen",
+        );
+      }
       throw new Error(`adt_object_${verb}: part '${part}' is a read-only face (call adt_object_read with it)`);
     }
     const cell = fsCell(verb, row.type)!;
     const via =
       part === 'textelements'
         ? 'textelements'
-        : part === 'meta' || part === 'outline' || part === 'boStructure' || part === 'validation' || part === 'dynpro'
-          ? 'source'
-          : cell.via!;
+        : dynproWriteFace
+          ? 'dynpro'
+          : part === 'meta' || part === 'outline' || part === 'boStructure' || part === 'validation' || part === 'dynpro' || part === 'cua'
+            ? 'source'
+            : cell.via!;
     if (part === 'source' && cell.status !== 'yes') throw new Error(fsUnsupportedMessage(verb, row.type));
     // part 'textelements' bypasses the matrix cell (it is a PROG-only face);
-    // 'meta'/'outline'/'boStructure'/'validation' are read-only faces available
-    // for source-bearing types; their engine rejects what it cannot serve.
+    // 'meta'/'outline'/'boStructure'/'validation'/'dynpro'/'cua' are the
+    // read faces of source-bearing types, and 'dynpro' write/delete go to the
+    // RFC toolkit engine — each engine rejects what it cannot serve.
     const engine = engines[`${verb}:${via}`];
     if (!engine) frameworkPending(verb, row.type, via);
     const result = await engine!(args, exec);
@@ -246,10 +409,22 @@ export function fsOpsTools(deps: ToolDeps, tools: Map<string, RoutableTool>) {
       parameters: {
         ...typeParam,
         ...nameParam,
+        part: {
+          type: 'string',
+          description:
+            "Write face: 'source' (default — create/overwrite the object itself) or 'dynpro' (PROG only: create/replace one classic Dynpro screen over the RFC toolkit; needs a bridge destination with the ZADT_RFC_TOOLS FM installed).",
+        },
         description: { type: 'string', description: 'Short object description (required for new objects).' },
         packageName: { type: 'string', description: 'Target package for new objects ($TMP = local).' },
         ...transportParam,
         override: { type: 'boolean', description: 'false (default): exists → error suggesting override; true: locked overwrite (server-hash checked).' },
+        screen: { type: 'string', description: "part:'dynpro': classic Dynpro screen number (e.g. 0100)." },
+        dynpro: {
+          type: 'object',
+          additionalProperties: true,
+          description:
+            "part:'dynpro': the screen spec — { description?, type? ('N' normal | 'S' subscreen), nextScreen?, lines?, columns?, fields?: ('line|column|name|type|length|text|pushFcode' string or {line,column,name,type,length,text,pushFcode})[], flow?: string[] }. Field type: TEXT, TEMPLATE, PUSH, PUSH_TMPL, CHECK, RADIO, INFOBUTTON, FRAME, FRAME_TMPL (OKCODE rows are skipped — the painter writes its own).",
+        },
         activate: { type: 'boolean', description: 'Activate in the same call (DDIC/CDS default true; source types default false).' },
         source: { type: 'string', description: 'Source types: full source / DDL text (create + write + activate in one step).' },
         fields: { type: 'array', items: { type: 'object', additionalProperties: true }, description: 'TABL/STRU: field list → one-step DDL flow.' },
@@ -293,7 +468,7 @@ export function fsOpsTools(deps: ToolDeps, tools: Map<string, RoutableTool>) {
         part: {
           type: 'string',
           description:
-            "Which face to read: 'source' (default — source/typed JSON/package content by type), 'textelements' (PROG/REPT: textpool rows I/S/H), 'meta' (object metadata attributes), 'outline' (declaration symbols with line numbers), 'boStructure' (BDEF: entities + enabled operations parsed from source), or 'validation' (BDEF: read-only validation dry-run of the saved source).",
+            "Which face to read: 'source' (default — source/typed JSON/package content by type), 'textelements' (PROG/REPT: textpool rows I/S/H), 'meta' (object metadata attributes), 'outline' (declaration symbols with line numbers), 'boStructure' (BDEF: entities + enabled operations parsed from source), 'validation' (BDEF: read-only validation dry-run of the saved source), 'dynpro' (PROG + screen: classic Dynpro screen over the RFC toolkit), or 'cua' (PROG: classic GUI statuses/titles/functions/menus over the RFC toolkit).",
         },
         version: { type: 'string', description: 'active | inactive | saved | latest.' },
         context: { type: 'boolean', description: 'CLAS/INTF (P2): dependency-contract prologue.' },
@@ -354,6 +529,26 @@ export function fsOpsTools(deps: ToolDeps, tools: Map<string, RoutableTool>) {
                 ? 'boStructure: no define behavior blocks found'
                 : bo.map((e) => `- ${e.entity}${e.alias ? ` alias ${e.alias}` : ''}: ${e.operations.join(', ') || '(no standard operations)'}`).join('\n'),
             );
+          }
+          if (value.cua !== undefined && typeof value.cua === 'object') {
+            const cua = value.cua as {
+              found: boolean;
+              masterLanguage?: string;
+              statuses?: Array<{ code: string; modal?: string }>;
+              titles?: Array<{ code: string; text: string }>;
+              functions?: Array<{ code: string; funText?: string }>;
+              menus?: Array<{ code: string; text?: string }>;
+              messages?: string[];
+            };
+            const lines = [
+              `CUA of ${String(value.name)}: ${cua.found ? 'found' : 'NOT FOUND'}${cua.masterLanguage ? ` (master language ${cua.masterLanguage})` : ''}`,
+              ...(cua.statuses ?? []).map((s) => `- status ${s.code}${s.modal ? ` [${s.modal}]` : ''}`),
+              ...(cua.titles ?? []).map((t) => `- title ${t.code}: ${t.text}`),
+              ...(cua.functions ?? []).map((f) => `- function ${f.code}${f.funText ? `: ${f.funText}` : ''}`),
+              ...(cua.menus ?? []).map((m) => `- menu ${m.code}${m.text ? `: ${m.text}` : ''}`),
+              ...((cua.messages ?? []).length ? [`messages: ${JSON.stringify(cua.messages)}`] : []),
+            ];
+            return text(lines.join('\n'));
           }
           if (value.dynpro !== undefined && typeof value.dynpro === 'object') {
             const dp = value.dynpro as { screen: string; found: boolean; description?: string; type?: string; lines?: number; columns?: number; fields?: Array<{ line: number; column: number; name: string }>; flow?: string[]; messages?: string[] };
@@ -446,6 +641,11 @@ export function fsOpsTools(deps: ToolDeps, tools: Map<string, RoutableTool>) {
         // BEFORE the patch-field validation so the caller sees the real cause
         // (docs/tool-consolidation-plan.md §4: textelements is a read face).
         if (optStr(argsRecord.part) && optStr(argsRecord.part) !== 'source') {
+          if (optStr(argsRecord.part) === 'dynpro') {
+            throw new Error(
+              "adt_object_edit: part 'dynpro' is not an edit face — use adt_object_write with part:'dynpro' and override:true to replace a screen",
+            );
+          }
           throw new Error(`adt_object_edit: part '${optStr(argsRecord.part)}' is a read-only face (call adt_object_read with it)`);
         }
         const hasPatch =
@@ -473,6 +673,13 @@ export function fsOpsTools(deps: ToolDeps, tools: Map<string, RoutableTool>) {
       parameters: {
         ...typeParam,
         ...nameParam,
+        part: {
+          type: 'string',
+          description:
+            "Delete face: 'source' (default — delete the object itself) or 'dynpro' (PROG only: delete one classic Dynpro screen over the RFC toolkit; pass screen).",
+        },
+        screen: { type: 'string', description: "part:'dynpro': classic Dynpro screen number (e.g. 0100)." },
+        packageName: { type: 'string', description: "Policy hint (part:'dynpro'): the program's package when the backend cannot report it." },
         ...transportParam,
         ...DESTINATION_PARAM,
       },
@@ -486,7 +693,7 @@ export function fsOpsTools(deps: ToolDeps, tools: Map<string, RoutableTool>) {
           },
         },
         render: (_args, value) =>
-          text(`adt_object_delete ${value.type} → ${value.deleted === true ? 'deleted' : 'done'}`),
+          text(`adt_object_delete ${value.type} → ${value.deleted === true ? 'deleted' : 'done'}${value.via ? ` (via ${String(value.via)})` : ''}`),
       },
       isConcurrencySafe: () => false,
       execute: async (args, exec) =>

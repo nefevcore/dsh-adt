@@ -25,9 +25,15 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
  * Whitelist of RFC function modules the engine may call directly (the
  * dynpro/CUA toolkit — never an arbitrary Z_ADT_ABAP_RUN!). The wrapper FMs
  * live in the local `$TMP` group ZADT_RFC_TOOLS and call the non-remote
- * SAP standard APIs (RPY_DYNPRO_READ etc.) inside the system.
+ * SAP standard APIs (RPY_DYNPRO_READ / RPY_DYNPRO_INSERT / RS_SCRP_DELETE /
+ * RS_CUA_INTERNAL_FETCH) inside the system.
  */
-export const ALLOWED_RFC_FUNCTIONS = new Set(['Z_ADT_DYNPRO_READ']);
+export const ALLOWED_RFC_FUNCTIONS = new Set([
+    'Z_ADT_DYNPRO_READ',
+    'Z_ADT_DYNPRO_WRITE',
+    'Z_ADT_DYNPRO_DELETE',
+    'Z_ADT_CUA_READ',
+]);
 const SKIP_RESPONSE_HEADERS = new Set(['content-length', 'transfer-encoding', 'connection', 'keep-alive']);
 /** Small non-crypto hash so passwords never sit in a cache key string. */
 function hashSecret(value) {

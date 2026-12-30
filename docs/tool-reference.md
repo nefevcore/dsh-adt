@@ -346,16 +346,25 @@ ABAP 代码在线调试闭环，**一个工具九个 action**。先 `setBreakpoi
 - **F13 服务绑定（SRVB）读**：类型矩阵 `SRVB` 的 read 从 planned 置 yes；`adt_object_read {type:'SRVB', name}` 走 `servicebinding.v2+xml`（Accept 必须不带 `; charset`，否则 406），返回 XML + `published/bindingCreated/allowedAction`。写/改/删仍为 planned（F13 创建/发布/撤销/网关清理待下一批，需 $TMP 建对象并清理）。
 - **B1 尚未做（记入下一批）**：F10 RAP 处理器骨架（behaviorPool + lhc 生成器，写对象）、F13 SRVB 创建/发布/撤销与网关清理（写对象/需清理）、F2/F3 CDS 依赖与字段信息（dci 参数待真机确认）。
 
-## 14. RFC / Dynpro on kic（S4C，2026-12-30）— 并入 `adt_object_read` 的 `part:'dynpro'`
+## 14. RFC / Dynpro on kic（S4C，2026-12-30）— 并入现有 `adt_object_*` 的 `part`（无新工具）
 
-> 无新工具；`adt_object_read {type:'PROG', name, part:'dynpro', screen:'0001'}`（bridge 目的地 + SAProuter / 直连 RFC）。**收敛备料**：本来就走现有 `adt_object_read` 的 part，不再单开 Dynpro/屏幕专用工具。
+> 无新工具：读走 `adt_object_read`（`part:'dynpro'` 屏幕 / `part:'cua'` GUI 状态·标题·功能·菜单），写走 `adt_object_write {part:'dynpro', screen, dynpro}`（`override:true` 替换），删走 `adt_object_delete {part:'dynpro', screen}`；全部需要 **bridge 目的地**（SAProuter / 直连 RFC）。**收敛备料**：本来就走现有 `adt_object_*` 的 part，不再单开 Dynpro/屏幕/CUA 专用工具。
 
 - **桥的 SAProuter 支持**：`bridge: { ashost: 192.168.30.132, sysnr: '00', saprouter: '/H/180.167.68.216/S/3299' }`（kic 的 RFC 路由来自本机 SAP GUI 清单「Deloitte GDC KIC S4」；open-rfc 公开 Client 不直吃 saprouter，桥内用 open-rfc 自带 saprouter tunnel 起本地回环 TCP 代理 + `gwhost/gwserv` 喂 open-rfc direct Client；已实测）。
-- **白名单 FM 调用层**：`BridgeManager.callFm` / `AdtRegistry.callRfcFm` 只允许 `ALLOWED_RFC_FUNCTIONS = ['Z_ADT_DYNPRO_READ']`；`Z_ADT_ABAP_RUN` 等任意 FM 被硬拒（单测 + 真机负例）。
-- **kic 上的 ABAP 侧安装**（`$TMP`，不传输、不动业务对象）：ADT 建函数组 `ZADT_RFC_TOOLS`（`adt_object_write type:'FUNC', package:'$TMP'` 通道可用）+ ADT 写 `Z_ADT_DYNPRO_READ` 源码并激活（wrapper 内部调非远程标准 FM `RPY_DYNPRO_READ`，返回 header 属性 + 字段清单 + 流程逻辑；接口 `IV_PROGRAM/IV_SCREEN` → `EV_FOUND/EV_DESCRIPTION/EV_TYPE/EV_NEXTSCREEN/EV_LINES/EV_COLUMNS/ET_FIELDS/ET_FLOW/ET_MESSAGES`）。
-- **真机实证**（deloitte-kic，经 SAProuter）：读`/ACCGO/SAPLCMN_OPT` 屏幕 `0001` → `found=true`，desc “View maint: Overview screen /ACCGO/V_OPCATG”，N 61×83，10 个字段 + 24 行 flow logic；白名单拒绝 `Z_ADT_ABAP_RUN` 生效。
-- **回滚/清理**：删除 `$TMP` 函数组 `ZADT_RFC_TOOLS`（ADT 删除或 SE37 删 FM 后删组）即可；未改动任何既有对象。
-- **未做（下一批）**：Dynpro 写/删（`Z_ADT_DYNPRO_WRITE`/`DELETE` wrapper）、GUI Status/Title（CUA）读；当前只读 `Z_ADT_DYNPRO_READ`。
+- **白名单 FM 调用层**：`BridgeManager.callFm` / `AdtRegistry.callRfcFm` 只允许 `ALLOWED_RFC_FUNCTIONS = ['Z_ADT_DYNPRO_READ', 'Z_ADT_DYNPRO_WRITE', 'Z_ADT_DYNPRO_DELETE', 'Z_ADT_CUA_READ']`；`Z_ADT_ABAP_RUN` / `Z_ADT_OBJECT_DELETE` 等任意 FM 被硬拒（单测 + 真机负例）。
+- **kic 上的 ABAP 侧安装**（`$TMP`，不传输、不动业务对象）：ADT 建函数组 `ZADT_RFC_TOOLS`（`adt_object_write type:'FUNC', package:'$TMP'` 通道可用）+ 4 个 wrapper FM（ADT 写源码并激活）：
+  - `Z_ADT_DYNPRO_READ`（调非远程标准 FM `RPY_DYNPRO_READ`；`IV_PROGRAM/IV_SCREEN` → `EV_FOUND/EV_DESCRIPTION/EV_TYPE/EV_NEXTSCREEN/EV_LINES/EV_COLUMNS/ET_FIELDS/ET_FLOW/ET_MESSAGES`）。
+  - `Z_ADT_DYNPRO_WRITE`（`RPY_DYNPRO_INSERT` + 外部容器格式 `DYCATT_TAB`/`DYFATC_TAB`；入参 `IV_PROGRAM, IV_SCREEN, IV_DESCRIPTION, IV_TYPE('N'|'S'), IV_NEXTSCREEN, IV_LINES, IV_COLUMNS, IV_OVERWRITE('X' 覆盖), IT_FIELDS, IT_FLOW` → `EV_WRITTEN, EV_MESSAGES`；字段行格式 `line|column|name|type|length|text|pushFcode`，类型 TEXT/TEMPLATE/PUSH/PUSH_TMPL/CHECK/RADIO/INFOBUTTON/FRAME/FRAME_TMPL，OKCODE 行跳过（画板自己写）；`RPY_DYNPRO_INSERT` 自带生成/激活）。
+  - `Z_ADT_DYNPRO_DELETE`（`RS_SCRP_DELETE`，`suppress_checks='X' with_popup=' '`；`IV_PROGRAM, IV_SCREEN` → `EV_DELETED, EV_MESSAGES`）。
+  - `Z_ADT_CUA_READ`（`RS_CUA_INTERNAL_FETCH state='A'`；`IV_PROGRAM` → `EV_FOUND, EV_MASTER_LANGUAGE, ET_STATUS(code|modal|butcode|actcode|pfkcode|ctxcode), ET_TITLES(code|text), ET_FUNCTIONS(code|type|textno|icon_id|fun_text|info_text|icon_text), ET_MENUS(code|text|text_type), ET_MESSAGES`）。
+- **引擎侧形态**：
+  - `adt_object_read {type:'PROG', name, part:'dynpro', screen}` → `dynpro{screen, found, description, type, nextScreen, lines, columns, fields[], flow[], messages[]}`。
+  - `adt_object_read {type:'PROG', name, part:'cua'}` → `cua{found, masterLanguage, statuses[], titles[], functions[], menus[], messages[]}`。
+  - `adt_object_write {type:'PROG', name, part:'dynpro', screen, override?, dynpro:{description?, type?, nextScreen?, lines?, columns?, fields?(行字符串或 {line,column,name,type,length,text,pushFcode}), flow?[]}}` → 写入后回读，返回 `via:'dynpro'` + `dynpro{found, description, type, lines, columns, fieldCount, flowLines}`；已有屏不传 `override` 会报 `screen already exists`。程序包走与其它写工具同一套 fail-closed 编辑策略（`packageName` 可作 hint）。
+  - `adt_object_delete {type:'PROG', name, part:'dynpro', screen, packageName?}` → `deleted:true`；`adt_object_edit` 的 `part:'dynpro'` 会提示改用 write+override。
+- **真机实证**（deloitte-kic，经 SAProuter，8/8 通过）：`/ACCGO/SAPLCMN_OPT` 0001 读（N 61×83，10 字段 + 24 行 flow）；沙箱 `$TMP` 程序 `ZADT_DYNPRO_SANDBOX` 屏 0100：创建（TEXT/TEMPLATE/PUSH，回读 fieldCount=4 含画板 OKCODE 行，flow 4 行）→ 重复创建被拒 → `override` 改名替换 → 删除 → 删除后读 `found=false`；`ZADT_UI_DEMO` 的 `part:'cua'`（found，6 status / 1 title / 53 function / 26 menu）；白名单拒绝 `Z_ADT_ABAP_RUN`。沙箱屏幕与沙箱程序、探测用临时 FM `Z_ADT_DYNPRO_EXT` 均已删除。
+- **已知边界**：wrapper 写/删走 `suppress_corr_checks / suppress_checks`，**不登记传输条目**（`$TMP` 可放心用；可传输包内的屏幕须手工随程序请求走）；字段覆盖常见的文本/输入输出/按钮/单选复选/框，表格控件（TC）与容器布局未建模；CUA 只读（写 CUA 未做）。
+- **回滚/清理**：删除 `$TMP` 函数组 `ZADT_RFC_TOOLS`（ADT 删除或 SE37 删 FM 后删组）即可；未改动任何既有业务对象。
 
 ## 附：权限策略的 per-destination 语义
 

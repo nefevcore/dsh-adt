@@ -5,7 +5,9 @@ import { LockLedger } from '../lib/locks.js';
 import { DebuggerManager } from '../lib/debugger.js';
 import { builtinDefaults } from '../lib/config.js';
 import { assembleAdtTools } from '../lib/index.js';
-import { boStructureOf } from '../lib/tools/read.js';
+import { boStructureOf, parseCuaTables } from '../lib/tools/read.js';
+import { dynproFieldLines } from '../lib/tools/fsops.js';
+import { ALLOWED_RFC_FUNCTIONS } from '../lib/bridge.js';
 
 const exec = { signal: undefined } as never;
 const fakeCtx = { get: () => undefined } as never;
@@ -96,4 +98,72 @@ test('F13: SRVB read returns service binding document attributes', async () => {
   assert.match(String(res.source), /serviceBinding/);
   assert.equal(res.published, 'false');
   assert.equal(res.allowedAction, 'PUBLISH');
+});
+
+test('RFC whitelist: dynpro/CUA wrappers allowed, Z_ADT_ABAP_RUN never', () => {
+  for (const fm of ['Z_ADT_DYNPRO_READ', 'Z_ADT_DYNPRO_WRITE', 'Z_ADT_DYNPRO_DELETE', 'Z_ADT_CUA_READ']) {
+    assert.equal(ALLOWED_RFC_FUNCTIONS.has(fm), true, fm);
+  }
+  assert.equal(ALLOWED_RFC_FUNCTIONS.has('Z_ADT_ABAP_RUN'), false);
+  assert.equal(ALLOWED_RFC_FUNCTIONS.has('Z_ADT_OBJECT_DELETE'), false);
+});
+
+test('dynproFieldLines accepts pipe strings and field objects', () => {
+  assert.deepEqual(
+    dynproFieldLines(['003|006|TXT_TITLE|TEXT|20|Hello label:', { line: 5, column: 6, name: 'GV_NAME', type: 'TEMPLATE', length: 20 }]),
+    ['003|006|TXT_TITLE|TEXT|20|Hello label:', '5|6|GV_NAME|TEMPLATE|20||'],
+  );
+  assert.deepEqual(dynproFieldLines(undefined), []);
+});
+
+test('parseCuaTables parses status/title/function/menu rows', () => {
+  const cua = parseCuaTables({
+    ET_STATUS: ['STATUS_0100|D|0001|000001|000001|'],
+    ET_TITLES: ['TITLE_0100|Orders'],
+    ET_FUNCTIONS: ['GO||001||Run||'],
+    ET_MENUS: ['000001|List|S'],
+    ET_MESSAGES: [{ MESSAGE: 'note' }],
+  });
+  assert.deepEqual(cua.statuses, [{ code: 'STATUS_0100', modal: 'D', buttonCode: '0001', actCode: '000001', pfkCode: '000001', ctxCode: '' }]);
+  assert.deepEqual(cua.titles, [{ code: 'TITLE_0100', text: 'Orders' }]);
+  assert.deepEqual(cua.functions, [{ code: 'GO', type: '', textNo: '001', iconId: '', funText: 'Run', infoText: '', iconText: '' }]);
+  assert.deepEqual(cua.menus, [{ code: '000001', text: 'List', textType: 'S' }]);
+  assert.deepEqual(cua.messages, ['note']);
+});
+
+test('cua part requires a bridge destination', async () => {
+  await assert.rejects(
+    () => by.get('adt_object_read')!.execute({ type: 'PROG', name: 'ZPROG_DEMO', part: 'cua' }, exec),
+    /not a bridge destination/,
+  );
+});
+
+test('dynpro write/delete require a bridge destination (never plain ADT)', async () => {
+  await assert.rejects(
+    () =>
+      by.get('adt_object_write')!.execute(
+        { type: 'PROG', name: 'ZPROG_DEMO', part: 'dynpro', screen: '0100', dynpro: { fields: ['003|006|TXT|TEXT|10|Hi'] } },
+        exec,
+      ),
+    /not a bridge destination/,
+  );
+  await assert.rejects(
+    () => by.get('adt_object_delete')!.execute({ type: 'PROG', name: 'ZPROG_DEMO', part: 'dynpro', screen: '0100' }, exec),
+    /not a bridge destination/,
+  );
+});
+
+test("dynpro write requires a numeric screen; edit part:'dynpro' points at write+override", async () => {
+  await assert.rejects(
+    () => by.get('adt_object_write')!.execute({ type: 'PROG', name: 'ZPROG_DEMO', part: 'dynpro', screen: 'xy' }, exec),
+    /screen must be a 1-4 digit/,
+  );
+  await assert.rejects(
+    () =>
+      by.get('adt_object_edit')!.execute(
+        { type: 'PROG', name: 'ZPROG_DEMO', part: 'dynpro', description: 'x' },
+        exec,
+      ),
+    /part 'dynpro' is not an edit face/,
+  );
 });
