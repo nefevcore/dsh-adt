@@ -109,6 +109,26 @@ test('RAP generators: adt_object_types lists generators and reads content/schema
   );
 });
 
+test('BDEF implementation types: adt_object_types lists global values and per-entity values', async () => {
+  const global = await by.get('adt_object_types')!.execute({ bdefImplementationTypes: true }, exec);
+  const g = global.bdefImplementationTypes as { entityName?: string; count: number; items: Array<{ name: string; data?: string }> };
+  assert.equal(g.entityName, undefined);
+  assert.equal(g.count, 0);
+  assert.deepEqual(g.items, []);
+
+  const one = await by.get('adt_object_types')!.execute({ bdefImplementationTypes: true, entityName: 'I_SALESORDERITEM' }, exec);
+  const b = one.bdefImplementationTypes as { entityName?: string; count: number; items: Array<{ name: string; data?: string }> };
+  assert.equal(b.entityName, 'I_SALESORDERITEM');
+  assert.equal(b.count, 1);
+  assert.equal(b.items[0]!.name, 'I_SALESORDERITEM');
+  assert.equal(b.items[0]!.data, 'Managed;Unmanaged');
+
+  await assert.rejects(
+    () => by.get('adt_object_types')!.execute({ bdefImplementationTypes: true, entityName: 'ZATC_FINDINGS' }, exec),
+    /HTTP 422.*not a suitable entity/,
+  );
+});
+
 test('F11: adt_object_read DDLA reads annotation definition source', async () => {
   const res = await by.get('adt_object_read')!.execute({ type: 'DDLA', name: 'ABAPCATALOG' }, exec);
   assert.match(String(res.source), /annotation AbapCatalog/);

@@ -45,7 +45,8 @@ export function creatableTypeTools(deps: ToolDeps) {
         "With `packageValueHelp`: one package-creation value help (A28) — 'softwarecomponents' | 'transportlayers' | 'applicationcomponents' | 'translationrelevances' | 'abaplanguageversions'. " +
         'With `generators: true`: the repository object generators advertised by this backend (RAP UI/Web API service wizards + business configuration; `/repository/generators` Atom feed). ' +
         "With `generator` (an id from that list) + optional `generatorPart` ('content' default | 'schema' | 'uiconfig') and `referencedObject` (URI, required by content on real backends): " +
-        "read that generator's wizard definition JSON (content = pre-filled input structure; schema = JSON Schema; uiconfig = `sap.adt.*` form annotations).",
+        "read that generator's wizard definition JSON (content = pre-filled input structure; schema = JSON Schema; uiconfig = `sap.adt.*` form annotations). " +
+        "With `bdefImplementationTypes: true`: the BDEF implementation-type values named-item list (`/bo/behaviordefinitions/implementationtypevalues{?name}`) — pass `entityName` (a CDS view entity suitable for a behavior definition, e.g. I_SALESORDERITEM) to get its allowed types (`Managed;Unmanaged`; 422 when the entity is not suitable).",
       parameters: {
         name: {
           type: 'string',
@@ -91,6 +92,16 @@ export function creatableTypeTools(deps: ToolDeps) {
           type: 'string',
           description:
             "Generator read mode: referenced object URI passed as `referencedObject` (e.g. '/sap/bc/adt/bo/behaviordefinitions/z162969_demo1'). Required by the content form on real backends.",
+        },
+        bdefImplementationTypes: {
+          type: 'boolean',
+          description:
+            'BDEF implementation-type values mode: list the allowed implementation types (named items) for a behavior definition — global list without `entityName`, or the values for one CDS entity with `entityName`.',
+        },
+        entityName: {
+          type: 'string',
+          description:
+            'bdefImplementationTypes mode: CDS view entity name passed as the `name` query parameter (e.g. I_SALESORDERITEM). Real backends answer 422 when the entity is not suitable for creating a behavior definition.',
         },
         ...DESTINATION_PARAM,
       },
@@ -172,6 +183,26 @@ export function creatableTypeTools(deps: ToolDeps) {
                 data: { type: 'object', additionalProperties: true },
               },
             },
+            bdefImplementationTypes: {
+              type: 'object',
+              additionalProperties: false,
+              properties: {
+                entityName: { type: 'string' },
+                count: { type: 'integer' },
+                items: {
+                  type: 'array',
+                  items: {
+                    type: 'object',
+                    additionalProperties: false,
+                    properties: {
+                      name: { type: 'string', required: true },
+                      description: { type: 'string' },
+                      data: { type: 'string' },
+                    },
+                  },
+                },
+              },
+            },
             count: { type: 'integer' },
             types: {
               type: 'array',
@@ -211,6 +242,17 @@ export function creatableTypeTools(deps: ToolDeps) {
             ];
             const rendered = lines.join('\\n');
             return text(rendered.length > 6000 ? `${rendered.slice(0, 6000)}\\n… (truncated; full JSON in the structured result)` : rendered);
+          }
+          if (value.bdefImplementationTypes !== undefined) {
+            const b = value.bdefImplementationTypes;
+            return text(
+              [
+                `BDEF implementation types${b.entityName ? ` for ${b.entityName}` : ''}: ${b.count ?? b.items?.length ?? 0} value(s)`,
+                ...(b.items ?? []).map(
+                  (i) => `- ${i.name}${i.data ? ` — ${i.data}` : ''}${i.description ? ` (${i.description})` : ''}`,
+                ),
+              ].join('\\n'),
+            );
           }
           if (value.generators !== undefined) {
             const lines = [`Object generators: ${value.generatorCount ?? value.generators.length}`];
@@ -326,6 +368,31 @@ export function creatableTypeTools(deps: ToolDeps) {
               contentType: resource.contentType,
               bytes: resource.bytes,
               data,
+            },
+          };
+        }
+
+        // ---- BDEF implementation-type values ----------------------------------
+        if (args.bdefImplementationTypes === true) {
+          const entityName = optStr(args.entityName)?.trim();
+          let items;
+          try {
+            items = await entry.client.listBdefImplementationTypes(entityName, { signal: exec.signal });
+          } catch (error) {
+            const status = (error as { status?: number }).status;
+            if (status === 422) {
+              throw new Error(
+                `adt_object_types: bdefImplementationTypes for '${entityName ?? '(global)'}' was rejected by the backend (HTTP 422): ` +
+                  `${error instanceof Error ? error.message : String(error)} — pass a CDS view entity suitable for creating a behavior definition (e.g. I_SALESORDERITEM)`,
+              );
+            }
+            throw error;
+          }
+          return {
+            bdefImplementationTypes: {
+              ...(entityName ? { entityName } : {}),
+              count: items.length,
+              items,
             },
           };
         }

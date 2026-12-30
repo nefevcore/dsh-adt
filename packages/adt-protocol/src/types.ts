@@ -79,6 +79,13 @@ export interface AdtGenerator {
   links: AdtGeneratorLink[];
 }
 
+/** One row of a `namedItemList` response (name + optional description/data). */
+export interface AdtNamedItem {
+  name: string;
+  description?: string;
+  data?: string;
+}
+
 /** One hit of an object search. */
 export interface AdtObjectSearchHit {
   objectName: string;

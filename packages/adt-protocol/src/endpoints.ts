@@ -360,5 +360,14 @@ export const ENDPOINTS = {
    */
   repositoryGenerators: (query?: AdtQueryParams) =>
     `${ADT_BASE}/repository/generators${toQuery(query)}`,
+
+  /**
+   * BDEF implementation-type values (F9/F10 helper): named-item list
+   * (`{?name}` = the CDS entity the behavior definition would be created for).
+   * Template from the kic discovery document:
+   * `/sap/bc/adt/bo/behaviordefinitions/implementationtypevalues{?name}`.
+   */
+  bdefImplementationTypes: (query?: AdtQueryParams) =>
+    `${ADT_BASE}/bo/behaviordefinitions/implementationtypevalues${toQuery(query)}`,
 } as const;
 

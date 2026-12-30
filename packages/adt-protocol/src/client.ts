@@ -47,6 +47,7 @@ import type {
   AdtGenerator,
   AdtGeneratorLink,
   AdtMessage,
+  AdtNamedItem,
   AdtObjectProperty,
   AdtObjectRef,
   AdtObjectSearchHit,
@@ -1872,6 +1873,39 @@ export class AdtClient {
     });
     const text = res.text;
     return { contentType: res.headers.get('content-type') ?? '', bytes: text.length, text };
+  }
+
+  /**
+   * BDEF implementation-type values (F9/F10 helper): named-item list from
+   * `/bo/behaviordefinitions/implementationtypevalues{?name}`. Without `name`
+   * the backend returns the global values (kic: empty list); with `name` =
+   * a CDS view entity suitable for a behavior definition (kic:
+   * `I_SALESORDERITEM` → one row with data `Managed;Unmanaged`; an unsuitable
+   * entity answers 422 ExceptionUnprocessableEntity).
+   */
+  async listBdefImplementationTypes(
+    entityName?: string,
+    options: { signal?: AbortSignal } = {},
+  ): Promise<AdtNamedItem[]> {
+    const params = this.baseQuery(entityName ? { name: entityName } : {});
+    const res = await this.request({
+      path: ENDPOINTS.bdefImplementationTypes(params),
+      accept: 'application/vnd.sap.adt.nameditems.v1+xml, application/xml',
+      signal: options.signal,
+    });
+    const root = tryParseXml(res.text);
+    if (!root) return [];
+    const out: AdtNamedItem[] = [];
+    for (const item of children(root, 'namedItem')) {
+      const name = childText(item, 'name');
+      if (!name) continue;
+      out.push({
+        name,
+        description: childText(item, 'description') || undefined,
+        data: childText(item, 'data') || undefined,
+      });
+    }
+    return out;
   }
 
   /**

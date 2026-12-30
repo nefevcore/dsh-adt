@@ -2401,6 +2401,35 @@ function hGeneratorPart({ res, url, path }: RequestCtx): void {
   res.end(JSON.stringify(body));
 }
 
+function hBdefImplementationTypes({ res, url }: RequestCtx): void {
+  const name = (url.searchParams.get('name') ?? '').trim().toUpperCase();
+  res.setHeader('Content-Type', 'application/vnd.sap.adt.nameditems.v1+xml; charset=utf-8');
+  if (!name) {
+    res.end(
+      adtXml(
+        `<nameditem:namedItemList xmlns:nameditem="http://www.sap.com/adt/nameditem">` +
+          `<nameditem:totalItemCount>0</nameditem:totalItemCount>` +
+          `</nameditem:namedItemList>`,
+      ),
+    );
+    return;
+  }
+  if (name === 'I_SALESORDERITEM') {
+    res.end(
+      adtXml(
+        `<nameditem:namedItemList xmlns:nameditem="http://www.sap.com/adt/nameditem">` +
+          `<nameditem:totalItemCount>1</nameditem:totalItemCount>` +
+          `<nameditem:namedItem><nameditem:name>${name}</nameditem:name><nameditem:description/><nameditem:data>Managed;Unmanaged</nameditem:data></nameditem:namedItem>` +
+          `</nameditem:namedItemList>`,
+      ),
+    );
+    return;
+  }
+  res.statusCode = 422;
+  res.setHeader('Content-Type', 'application/xml; charset=utf-8');
+  res.end(errorXml(`${name} is not a suitable entity for creation of a behavior definition`));
+}
+
 async function hBdefValidation({ res, req }: RequestCtx): Promise<void> {
   await readBody(req);
   res.setHeader('Content-Type', 'application/vnd.sap.as+xml; charset=utf-8; dataname=com.sap.adt.StatusMessage');
@@ -2539,6 +2568,7 @@ const ROUTES: Route[] = [
     handler: hGeneratorPart,
   },
   { method: 'GET', match: (c) => c.path === '/businessservices/bindings/bindingtypes', handler: hBindingTypes },
+  { method: 'GET', match: (c) => c.path === '/bo/behaviordefinitions/implementationtypevalues', handler: hBdefImplementationTypes },
   { method: 'POST', csrf: true, match: (c) => c.path === '/bo/behaviordefinitions/validation', handler: hBdefValidation },
   { method: 'GET', match: (c) => c.path.startsWith('/businessservices/bindings/'), handler: hSrvbGet },
   // Version history / node structure
