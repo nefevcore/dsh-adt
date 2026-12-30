@@ -5,7 +5,7 @@
 [![tests](https://img.shields.io/badge/tests-493-brightgreen)](#测试)
 [![dsh plugin](https://img.shields.io/badge/dsh--plugin-listed-blue)](https://github.com/topics/dsh-plugin)
 
-> **English** — Agent-native SAP ABAP access for [DeepSeek Harness (DSH)](https://github.com/deepseek-ai/deepseek-harness): a Cordis plugin that speaks the SAP ADT REST protocol directly (`/sap/bc/adt`; no SAP libraries, no IDE) and registers **39 `adt_*` tools** covering the full loop *search → read → edit → activate → unit test → ATC → transport → execute → debug → error analysis*, plus agent-scale capabilities (protocol-level `$batch`, whole-package release gates, DDIC structured editors, one-step table creation from field lists, conflict-checked local snapshots, local export, offline abaplint, method-level read/edit, dependency-contract context prologues, a read-only capability sweep, transport co-change analysis) and — absorbing the official SAP ADT MCP toolset's highlights — **quickfix evaluate/apply** (`adt_quickfix`), the **ATC exemption workflow** (`adt_atc_exemption`), the **creatable-type catalog + server-side creation validation** (`adt_object_types`), the **unified log / error reader** (`adt_log_read`: ST22 short dumps + SAP Gateway error log, with trace / SQLM sources planned) and **transport-content unified diffs** (`adt_transport_diff`, the review material for the human release decision); every tool carries an explicit READ-ONLY / MUTATING governance annotation in its description. Conversational destination management (create connections from the local SAP GUI list by just chatting). Governance is two-sided: write-side per-destination policy knobs with dev/qa/prd environment profiles, read-side sensitive-table blocklists for data preview. Releasing a transport is deliberately a human decision and not exposed as a tool. Ships with a zero-config mock server, so you can try everything without an SAP system. Agent-facing usage guide with the critical limitations first: [docs/agent-guide.md](docs/agent-guide.md).
+> **English** — Agent-native SAP ABAP access for [DeepSeek Harness (DSH)](https://github.com/deepseek-ai/deepseek-harness): a Cordis plugin that speaks the SAP ADT REST protocol directly (`/sap/bc/adt`; no SAP libraries, no IDE) and registers **38 `adt_*` tools** covering the full loop *search → read → edit → activate → unit test → ATC → transport → execute → debug → error analysis*, plus agent-scale capabilities (protocol-level `$batch`, whole-package release gates, DDIC structured editors, one-step table creation from field lists, conflict-checked local snapshots, local export, offline abaplint, method-level read/edit, dependency-contract context prologues, a read-only capability sweep, transport co-change analysis) and — absorbing the official SAP ADT MCP toolset's highlights — **quickfix evaluate/apply** (`adt_quickfix`), the **ATC exemption workflow** (`adt_atc_exemption`), the **creatable-type catalog + server-side creation validation** (`adt_object_types`), the **unified log / error reader** (`adt_log_read`: ST22 short dumps + SAP Gateway error log, with trace / SQLM sources planned) and **transport-content unified diffs** (`adt_transport_diff`, the review material for the human release decision); every tool carries an explicit READ-ONLY / MUTATING governance annotation in its description. Conversational destination management (create connections from the local SAP GUI list by just chatting). Governance is two-sided: write-side per-destination policy knobs with dev/qa/prd environment profiles, read-side sensitive-table blocklists for data preview. Releasing a transport is deliberately a human decision and not exposed as a tool. Ships with a zero-config mock server, so you can try everything without an SAP system. Agent-facing usage guide with the critical limitations first: [docs/agent-guide.md](docs/agent-guide.md).
 
 在 [DeepSeek Harness (DSH)](https://github.com/deepseek-ai/deepseek-harness) 上直接访问 SAP ABAP 系统的插件与协议客户端。
 
@@ -68,7 +68,7 @@ plugin_manager { action: "install_bundle", target: "<仓库>/packages/dsh-abap-w
 
 0.7.0 起仓库分为**纯内核**与**宿主适配**两层：
 
-- **`@nefevcore/abap-adt-core`（纯内核）**——全部 39 个 `adt_*` 工具、目的地注册表、双向治理策略、OCC 快照、锁账本、调试器会话、配置分层。零 DSH 依赖，主入口 `assembleAdtTools(deps, host)` 聚合工具目录（参数已是标准 JSON Schema），并导出 `AdtRegistry` / `LockLedger` / `DebuggerManager` / `composeLayers` / `deepCompact` 等全部引擎件。宿主适配三个结构化缝（定义在内核 `src/tooldef.ts`）：
+- **`@nefevcore/abap-adt-core`（纯内核）**——全部 38 个 `adt_*` 工具、目的地注册表、双向治理策略、OCC 快照、锁账本、调试器会话、配置分层。零 DSH 依赖，主入口 `assembleAdtTools(deps, host)` 聚合工具目录（参数已是标准 JSON Schema），并导出 `AdtRegistry` / `LockLedger` / `DebuggerManager` / `composeLayers` / `deepCompact` 等全部引擎件。宿主适配三个结构化缝（定义在内核 `src/tooldef.ts`）：
 
   - `ToolHost.get('fs')` → `AdtFileSystem`（快照/导出/本地检查的文件面；DSH 的 dsh-fs 服务结构兼容，其他宿主给小适配器）
   - `ToolHost.get('credentials')` → 密码引用解析缝（`ADT_<NAME>_PASSWORD` 词汇）
@@ -79,7 +79,7 @@ plugin_manager { action: "install_bundle", target: "<仓库>/packages/dsh-abap-w
 
 - **`@nefevcore/abap-adt-workbench`（可选 Web UI）**——profile 级 bundle：右侧边栏的「ABAP 工作台」tab（原生关闭/拖宽/分屏/全屏；活动栏 + 可收起的工作台侧边栏 + 编辑器），宿主侧提供 `abapWorkbench` 服务与鉴权的 `POST /api/abap-workbench`；预设插件挂载时把 live `AdtRegistry` 作为 provider 附着，并在 `adt_object_read`/`write`/`edit`/`delete` 前后捕获源码生成 diff。工作台自身不含 ADT 协议代码，安装/使用见上文「ABAP 工作台」。
 
-- **AgentChat 内置行 `ac-sap-adt`**（[AgentChat 仓库](https://github.com/nefevcore/AgentChat) `src/ac-sap-adt/`）——第二宿主适配：39 工具带 `sap-adt` 能力标签门禁（Agent tags 显式授予才可见）；fs 缝 = 数据根子树内的 node:fs 适配器，credentials 缝 = 加密凭据存储；依赖 `@nefevcore/abap-adt-core`（semver），demo 目的地同样开箱即用。
+- **AgentChat 内置行 `ac-sap-adt`**（[AgentChat 仓库](https://github.com/nefevcore/AgentChat) `src/ac-sap-adt/`）——第二宿主适配：38 工具带 `sap-adt` 能力标签门禁（Agent tags 显式授予才可见）；fs 缝 = 数据根子树内的 node:fs 适配器，credentials 缝 = 加密凭据存储；依赖 `@nefevcore/abap-adt-core`（semver），demo 目的地同样开箱即用。
 
   （0.6.0 曾以 dsh-plugin 包的 `./agent` 子路径过渡；0.7.0 起独立成包。）
 
@@ -205,7 +205,7 @@ dsh plugin --profile web exec abap-adt-preset --force
 
 ## 核心能力
 
-- **代理原生工具**：39 个 `adt_*` 工具，AI 自主编排多步开发流程
+- **代理原生工具**：38 个 `adt_*` 工具，AI 自主编排多步开发流程
 - **RFC bridge 目的地（SAProuter-only 系统）**：目的地 `bridge` 块把 ADT 流量经 `SADT_REST_RFC_ENDPOINT` 走 RFC（open-rfc 纯 JS 进程内桥，无 Python / 无 NW RFC SDK）；激活与调试器在该传输上以 `[TRANSPORT]` 硬失败（结构性无会话），读/搜索/存草稿/检查可用——见 `docs/rfc-bridge-destination-plan.md`
 - **双向治理**：写侧 per-destination 策略（11 开关 + dev/qa/prd profile——prd 硬拒执行/批量写/调试器）；读侧敏感表黑名单（三档目录，deny 零请求拒绝，豁免审计留痕）
 - **ABAP 调试器（零安装）**：`adt_debug` 单工具九动作走标准 ADT REST——断点/监听/单步/栈/变量（写值双重 opt-in）

@@ -159,9 +159,45 @@ export function fsOpsTools(deps, tools) {
             empty: Object.keys(info.properties).length === 0 && !info.name,
         };
     }
+    /**
+     * part:'formatted' (I7, merged from adt_format — C2): the SAP server pretty
+     * printer as a READ face — returns formatted text only, never writes. Reads
+     * the object's ACTIVE source when type+name is given, or formats the caller's
+     * `source` text directly. Zero policy gate (unlike write/edit).
+     */
+    async function readFormatted(args, exec) {
+        const signal = exec.signal;
+        const entry = await registry.require(destinationOf(args), sessionCwd(exec));
+        let input;
+        let via;
+        let name;
+        const sourceArg = typeof args.source === 'string' ? args.source : undefined;
+        if (sourceArg !== undefined) {
+            input = sourceArg;
+            via = 'source';
+        }
+        else {
+            const ref = await resolveToolObject(entry.client, args, signal);
+            input = (await entry.client.readSource(ref.uri, { version: 'active', signal })).source;
+            via = 'object';
+            name = ref.name;
+        }
+        const formatted = await entry.client.prettifySource(input, { signal });
+        const countLines = (s) => (s.endsWith('\n') ? s.split('\n').length - 1 : s.split('\n').length);
+        return {
+            via,
+            name,
+            changed: formatted !== input,
+            inputLines: countLines(input),
+            outputLines: countLines(formatted),
+            source: formatted,
+        };
+    }
     const engines = {
         // read: element information face (D6, C1 — merged from adt_element_info)
         'read:elementInfo': readElementInfo,
+        // read: server pretty printer face (I7, C2 — merged from adt_format)
+        'read:formatted': readFormatted,
         // read engines
         'read:structured': readStructured,
         'read:packageContent': async (args, exec) => owner('adt_package_content').execute({ ...args, packageName: optStr(args.name) ?? optStr(args.packageName) }, exec),
@@ -390,7 +426,7 @@ export function fsOpsTools(deps, tools) {
         // to the textelements engine; 'meta' (D1) and 'outline' (D4) route
         // through the source-read engine, which serves those faces directly.
         const part = optStr(args.part) ?? 'source';
-        const PARTS = ['source', 'textelements', 'meta', 'outline', 'boStructure', 'validation', 'dynpro', 'cua', 'dependencies', 'elementInfo'];
+        const PARTS = ['source', 'textelements', 'meta', 'outline', 'boStructure', 'validation', 'dynpro', 'cua', 'dependencies', 'elementInfo', 'formatted'];
         if (!PARTS.includes(part)) {
             throw new Error(`adt_object_read: unknown part '${part}' (${PARTS.filter((p) => p !== 'source').join(', ')} or source)`);
         }
@@ -408,11 +444,13 @@ export function fsOpsTools(deps, tools) {
             ? 'textelements'
             : part === 'elementInfo'
                 ? 'elementInfo'
-                : dynproWriteFace
-                    ? 'dynpro'
-                    : part === 'meta' || part === 'outline' || part === 'boStructure' || part === 'validation' || part === 'dynpro' || part === 'cua' || part === 'dependencies'
-                        ? 'source'
-                        : cell.via;
+                : part === 'formatted'
+                    ? 'formatted'
+                    : dynproWriteFace
+                        ? 'dynpro'
+                        : part === 'meta' || part === 'outline' || part === 'boStructure' || part === 'validation' || part === 'dynpro' || part === 'cua' || part === 'dependencies'
+                            ? 'source'
+                            : cell.via;
         if (part === 'source' && cell.status !== 'yes')
             throw new Error(fsUnsupportedMessage(verb, row.type));
         // part 'textelements' bypasses the matrix cell (it is a PROG-only face);
@@ -505,7 +543,7 @@ export function fsOpsTools(deps, tools) {
                 ...nameParam,
                 part: {
                     type: 'string',
-                    description: "Which face to read: 'source' (default — source/typed JSON/package content by type), 'textelements' (PROG/REPT: textpool rows I/S/H), 'meta' (object metadata attributes), 'outline' (declaration symbols with line numbers), 'boStructure' (BDEF: entities + enabled operations parsed from source), 'validation' (BDEF: read-only validation dry-run of the saved source), 'dynpro' (PROG + screen: classic Dynpro screen over the RFC toolkit), 'cua' (PROG: classic GUI statuses/titles/functions/menus over the RFC toolkit), 'elementInfo' (element information / F2 hover: type, length, data element, visibility and signature properties at a source position — `type`+`name`+`line`+`column` (+`source`), or by `fullName` like SFLIGHT.CARRID), or 'dependencies' (DDLS: CDS dependency graph).",
+                    description: "Which face to read: 'source' (default — source/typed JSON/package content by type), 'textelements' (PROG/REPT: textpool rows I/S/H), 'meta' (object metadata attributes), 'outline' (declaration symbols with line numbers), 'boStructure' (BDEF: entities + enabled operations parsed from source), 'validation' (BDEF: read-only validation dry-run of the saved source), 'dynpro' (PROG + screen: classic Dynpro screen over the RFC toolkit), 'cua' (PROG: classic GUI statuses/titles/functions/menus over the RFC toolkit), 'elementInfo' (element information / F2 hover: type, length, data element, visibility and signature properties at a source position — `type`+`name`+`line`+`column` (+`source`), or by `fullName` like SFLIGHT.CARRID), 'formatted' (server pretty printer — format `source` text, or `type`+`name` to format the object's ACTIVE source; read-only, returns the formatted text), or 'dependencies' (DDLS: CDS dependency graph).",
                 },
                 line: { type: 'integer', description: "part:'elementInfo': position form — 1-based line number." },
                 column: { type: 'integer', description: "part:'elementInfo': position form — 1-based column." },
@@ -515,7 +553,8 @@ export function fsOpsTools(deps, tools) {
                 },
                 source: {
                     type: 'string',
-                    description: "part:'elementInfo': position form — source text to analyze instead of the active server source.",
+                    description: "part:'elementInfo': position form — source text to analyze instead of the active server source. " +
+                        "part:'formatted': text to format (instead of type+name's ACTIVE source).",
                 },
                 version: { type: 'string', description: 'active | inactive | saved | latest.' },
                 context: { type: 'boolean', description: 'CLAS/INTF (P2): dependency-contract prologue.' },
@@ -544,6 +583,10 @@ export function fsOpsTools(deps, tools) {
                         elementType: { type: 'string', description: 'elementInfo part: element type (e.g. VAR, DTF, CLAS/OOP).' },
                         properties: { type: 'object', additionalProperties: true, description: 'elementInfo part: type/length/data element/visibility/signature properties.' },
                         empty: { type: 'boolean', description: 'elementInfo part: true when the position/full name describes nothing (a verdict, not a failure).' },
+                        changed: { type: 'boolean', description: 'formatted part: true when the formatted output differs from the input.' },
+                        inputLines: { type: 'integer', description: 'formatted part: line count of the input.' },
+                        outputLines: { type: 'integer', description: 'formatted part: line count of the formatted output.' },
+                        source: { type: 'string', description: "formatted part: the formatted text (NOT the original object source) — part:'formatted' returns the pretty-printed result here." },
                         note: { type: 'string' },
                     },
                 },
@@ -558,6 +601,10 @@ export function fsOpsTools(deps, tools) {
                             ...Object.entries((value.properties ?? {})).map(([k, v]) => `  ${k}: ${String(v)}`),
                         ];
                         return text(lines.join('\n'));
+                    }
+                    if (value.changed !== undefined && value.outputLines !== undefined) {
+                        return text(`pretty-printed ${value.via}${value.name ? ` ${value.name}` : ''}: ${value.inputLines} → ${value.outputLines} line(s), ` +
+                            `${value.changed ? 'changed' : 'unchanged'}\n\`\`\`abap\n${String(value.source ?? '')}\n\`\`\``);
                     }
                     if (value.verb === 'read' && value.elements !== undefined) {
                         const counts = value.counts;
@@ -642,6 +689,12 @@ export function fsOpsTools(deps, tools) {
             execute: async (args, exec) => {
                 const part = optStr(args.part) ?? 'source';
                 const fullName = optStr(args.fullName);
+                // formatted with inline source does not need an object name (and
+                // `source` takes precedence over type+name, like the former adt_format).
+                if (part === 'formatted' && typeof args.source === 'string') {
+                    const result = await readFormatted(args, exec);
+                    return { ...result, verb: 'read' };
+                }
                 // The matrix card: no name (and no read-part content args).
                 if (optStr(args.name) === undefined) {
                     if (part === 'elementInfo') {
@@ -650,6 +703,9 @@ export function fsOpsTools(deps, tools) {
                             return { ...result, verb: 'read' };
                         }
                         throw new Error("adt_object_read: part 'elementInfo' needs `fullName` (full-name form) or `type` + `name` + `line` + `column` (position form)");
+                    }
+                    if (part === 'formatted') {
+                        throw new Error("adt_object_read: part 'formatted' needs `source` (text to format) or `type` + `name` (format the object's ACTIVE source)");
                     }
                     return { matrixCard: renderFsMatrixCard() };
                 }

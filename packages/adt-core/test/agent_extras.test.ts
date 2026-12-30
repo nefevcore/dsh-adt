@@ -322,12 +322,12 @@ test('tool catalog: every adt_* tool accounted for (published numbers)', async (
     // official-MCP absorption adds 5 (gateway errors, quickfix, ATC
     // exemption, creatable types, transport diff) → 37; B0 adds 4 → 41;
     // log/error union (adt_log_read) merges dumps + gateway errors → 40;
-    // toolset consolidation C1 (elementInfo part) → 39.
+    // toolset consolidation C1 (elementInfo part) → 39; C2 (formatted part) → 38.
     ...fsOpsTools(deps, new Map<string, never>() as never),
   ];
   const names = all.map((t) => t.name).sort();
   assert.equal(new Set(names).size, names.length, 'duplicate tool name registered');
-  assert.equal(names.length, 39, `catalog size drifted: ${names.length} — update README/docs badge and this pin together`);
+  assert.equal(names.length, 38, `catalog size drifted: ${names.length} — update README/docs badge and this pin together`);
   assert.ok(names.includes('adt_selfcheck'));
   assert.ok(names.includes('adt_object_write') && names.includes('adt_object_read'));
   assert.ok(names.includes('adt_object_edit') && names.includes('adt_object_delete'));

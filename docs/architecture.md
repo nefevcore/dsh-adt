@@ -13,7 +13,7 @@ flowchart TB
       REG["AdtRegistry registry.ts<br/>destinations ×N · viewFor(cwd) · clientCache ≤64"]
       POL["AdtPolicy 治理 policy.ts + tableblocklist.ts<br/>写侧6开关 + 读侧黑名单 · profile dev/qa/prd · fail-closed"]
       SNAP["snapshots OCC 快照 · locks 锁账本 · credentials 密码分层<br/>crudmatrix CRUD 矩阵 · debugger 会话管理 · contextprologue 契约序言"]
-      TOOLS["39 × adt_* 工具（31 个文件按职责分组 · 计数由测试锁定）"]
+      TOOLS["38 × adt_* 工具（31 个文件按职责分组 · 计数由测试锁定）"]
     end
   end
   subgraph PROTO["@nefevcore/abap-adt-protocol"]

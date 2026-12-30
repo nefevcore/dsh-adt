@@ -2,18 +2,18 @@
  * B0 read-only capabilities (abap-atlas capability gap, 2026-12-30):
  *
  *   - adt_keyword_doc  (C9) — version-local ABAP/CDS/DCL language help
- *   - adt_format       (I7) — server pretty printer
  *   - adt_call         (A4) — read-only GET escape hatch under /sap/bc/adt
  *
- * D6 element information (former adt_element_info) moved into
- * `adt_object_read {part:'elementInfo'}` (C1, docs/toolset-consolidation.md)
- * — its engine now lives in fsops.ts.
+ * Former B0 tools folded into `adt_object_read` parts (docs/toolset-consolidation.md):
+ *   - adt_element_info (D6) → {part:'elementInfo'}   (C1)
+ *   - adt_format       (I7) → {part:'formatted'}     (C2)
+ * Their engines live in fsops.ts.
  *
  * All are read-only (`access: 'read'`), need no policy gate and never
  * mutate SAP state. Live-verified on deloitte-kic (S4C), 2026-12-30.
  */
 import { defineTool } from '../tooldef.js';
-import { sessionCwd, DESTINATION_PARAM, OBJECT_REF_PARAMS, destinationOf, optStr, resolveToolObject, text, } from './common.js';
+import { sessionCwd, DESTINATION_PARAM, destinationOf, optStr, text } from './common.js';
 /** Strip HTML tags/scripts down to approximate plain text for the agent. */
 function htmlToText(html) {
     return html
@@ -89,63 +89,6 @@ export function b0Tools(deps) {
             };
         },
     });
-    const format = defineTool({
-        name: 'adt_format',
-        access: 'read',
-        description: 'Format ABAP source with the SAP server pretty printer (I7) — read-only (it only returns the formatted ' +
-            'text; nothing is written; use adt_object_edit to persist it). Pass `source` to format text you hold, or ' +
-            '`type` + `name` to format the object\'s ACTIVE source. `changed` is true when the output differs from the ' +
-            'input; line breaks/case style follow the system\'s pretty-printer settings.',
-        parameters: {
-            ...OBJECT_REF_PARAMS,
-            source: { type: 'string', description: 'Text to format (alternative to type + name).' },
-            ...DESTINATION_PARAM,
-        },
-        output: {
-            schema: {
-                type: 'object',
-                additionalProperties: false,
-                properties: {
-                    via: { type: 'string', required: true },
-                    name: { type: 'string' },
-                    changed: { type: 'boolean', required: true },
-                    inputLines: { type: 'integer', required: true },
-                    outputLines: { type: 'integer', required: true },
-                    source: { type: 'string', required: true },
-                },
-            },
-            render: (_args, value) => text(`pretty-printed ${value.via}${value.name ? ` ${value.name}` : ''}: ${value.inputLines} → ${value.outputLines} line(s), ` +
-                `${value.changed ? 'changed' : 'unchanged'}\n\`\`\`abap\n${value.source}\n\`\`\``),
-        },
-        isConcurrencySafe: () => true,
-        execute: async (args, exec) => {
-            const entry = await registry.require(destinationOf(args), sessionCwd(exec));
-            let input;
-            let via;
-            let name;
-            const sourceArg = typeof args.source === 'string' ? args.source : undefined;
-            if (sourceArg !== undefined) {
-                input = sourceArg;
-                via = 'source';
-            }
-            else {
-                const ref = await resolveToolObject(entry.client, args, exec.signal);
-                input = (await entry.client.readSource(ref.uri, { version: 'active', signal: exec.signal })).source;
-                via = 'object';
-                name = ref.name;
-            }
-            const formatted = await entry.client.prettifySource(input, { signal: exec.signal });
-            const countLines = (s) => (s.endsWith('\n') ? s.split('\n').length - 1 : s.split('\n').length);
-            return {
-                via,
-                name,
-                changed: formatted !== input,
-                inputLines: countLines(input),
-                outputLines: countLines(formatted),
-                source: formatted,
-            };
-        },
-    });
     const call = defineTool({
         name: 'adt_call',
         access: 'read',
@@ -206,6 +149,6 @@ export function b0Tools(deps) {
             };
         },
     });
-    return [keywordDoc, format, call];
+    return [keywordDoc, call];
 }
 //# sourceMappingURL=b0.js.map

@@ -1,6 +1,6 @@
 # adt_* 工具清单 — 入参 / 返回参考
 
-> 覆盖 `@nefevcore/abap-adt-dsh-plugin` 当前注册的全部 **39 个工具**（0.14.0 吸纳 SAP 官方 ADT MCP 工具面后新增 5 个：`adt_object_types` / `adt_quickfix` / `adt_atc_exemption` / `adt_gateway_errors` / `adt_transport_diff`；`adt_release_transport` 已按评审意见移除：释放传输是人工决策，协议客户端能力保留但不暴露给 Agent；`adt_batch_checks` 已由协议级 `adt_batch` + `adt_release_gate` 取代；0.9.0 精简批次：9 个 CRUD 工具并入 `adt_object_*` 四件套，`adt_push_object` 并入 edit 的 `sourceFile`，文本元素读取并入 read 的 `part`，list/get 三对与调试器五件套各并为单工具——见 `docs/tool-consolidation-plan.md`；2026-12-30 日志统一入口批次：`adt_dumps` + `adt_gateway_errors` 并入 `adt_log_read {source:'dump'|'gateway'}`，旧名退役进 `REMOVED_LOG_GROUP_TOOLS` + `CONSOLIDATION_MIGRATION`——见 `docs/log-error-consolidation.md`）。
+> 覆盖 `@nefevcore/abap-adt-dsh-plugin` 当前注册的全部 **38 个工具**（0.14.0 吸纳 SAP 官方 ADT MCP 工具面后新增 5 个：`adt_object_types` / `adt_quickfix` / `adt_atc_exemption` / `adt_gateway_errors` / `adt_transport_diff`；`adt_release_transport` 已按评审意见移除：释放传输是人工决策，协议客户端能力保留但不暴露给 Agent；`adt_batch_checks` 已由协议级 `adt_batch` + `adt_release_gate` 取代；0.9.0 精简批次：9 个 CRUD 工具并入 `adt_object_*` 四件套，`adt_push_object` 并入 edit 的 `sourceFile`，文本元素读取并入 read 的 `part`，list/get 三对与调试器五件套各并为单工具——见 `docs/tool-consolidation-plan.md`；2026-12-30 日志统一入口批次：`adt_dumps` + `adt_gateway_errors` 并入 `adt_log_read {source:'dump'|'gateway'}`，旧名退役进 `REMOVED_LOG_GROUP_TOOLS` + `CONSOLIDATION_MIGRATION`——见 `docs/log-error-consolidation.md`）。
 > 标记约定：🛡 = 经过**目标目的地**的权限策略校验；⏱ = 自定义超时；🔒 = 声明 `isConcurrencySafe`（可并发/只读）。
 > 通用参数 `destination`（string，可省略 = 默认目的地）适用于除 `adt_local_check` / `adt_permissions` / `adt_list_destinations` / `adt_list_gui_connections` / `adt_create_destination` 外的所有工具，下表不再重复。
 > 通用对象引用三元组：`objectUri`（精确 URI，优先）/ `name` / `type`（短码或 ADT 形式，如 CLAS 或 CLAS/OC）。
@@ -85,9 +85,9 @@
 > A 组处置（0.9.0）：原 9 个 CRUD 工具（read/write/edit_object、create/delete_object、read/write_structure、package_content、crud 门面）已并为下面四个工具的内部引擎——签名统一 `(type, name)`，**端点由工具层解析，永不传 URI**。
 
 ### adt_object_read 🔒
-读对象：源码型 → 源码 + 本地 OCC 快照（sidecar 记录服务端内容哈希，冲突安全编辑的基础）；结构化型（DOMA/DTEL/TTYP/MSAG）→ typed JSON；DEVC → 包成员清单。**省略 name → 能力矩阵卡**（各类型 write/read/edit/delete 支持面）。**`part:"textelements"`（PROG/REPT，C 组并入）**：读程序的文本元素——TEXTPOOL 形状（I 文本符号/键 001…、S 选择文本、H 列表标题），行结构 ID/KEY/ENTRY/LENGTH；主程序名（include 的文本元素挂主程序）；全空时 note 提示程序未定义或后端不暴露；写侧暂缓（PUT 格式未真机验证，用 SE32/SE38）。**`part:"elementInfo"`（C1 并入，原 `adt_element_info`）**：元素信息 / F2 hover——**位置形式** `type`+`name` + 1-based `line`/`column`（可选 `source` 分析未保存文本；服务端读当前源码）；**全名形式** `fullName`（如 `SFLIGHT.CARRID`，可省略 name，新后端支持）。位置什么都描述不了时 `empty: true`（判决，非失败）。
-- **入参**：`type`*（短码，矩阵行；elementInfo 全名形式可省）；`name`；`part`（'source' 默认 | 'textelements' | 'meta' | 'outline' | 'boStructure' | 'validation' | 'dynpro' | 'cua' | 'dependencies' | 'elementInfo'）；`startLine`/`endLine`（行窗口）；`snapshot`（默认 true）；`method`（方法级读取：只返回该 METHOD…ENDMETHOD. 块，行号仍按全源编址）；`context`（默认 false；true 附加依赖契约序言——超类/接口优先，预算内并发拉公共契约）；`raw`（结构化型附原始 wire XML）；elementInfo：`line`/`column`/`fullName`/`source`。
-- **返回**：源码型 `uri, name, type, source, totalLines, localCopy?, snapshotHash?, contextPrologue?`；结构化型 `kind, name, properties{}/messages[]/fixedValues[]/labels{}`；包 `objects[]`；文本元素 `program, elements[] {id, key, entry, length?}, counts {symbols, selections, headings}, note?`；elementInfo `mode(position|fullName), name?, elementType?, properties{}, empty, note?`（+ 路由附加 `verb:'read'`）。全量读取（≤2000 行）重放为行号化 read 卡片。
+读对象：源码型 → 源码 + 本地 OCC 快照（sidecar 记录服务端内容哈希，冲突安全编辑的基础）；结构化型（DOMA/DTEL/TTYP/MSAG）→ typed JSON；DEVC → 包成员清单。**省略 name → 能力矩阵卡**（各类型 write/read/edit/delete 支持面）。**`part:"textelements"`（PROG/REPT，C 组并入）**：读程序的文本元素——TEXTPOOL 形状（I 文本符号/键 001…、S 选择文本、H 列表标题），行结构 ID/KEY/ENTRY/LENGTH；主程序名（include 的文本元素挂主程序）；全空时 note 提示程序未定义或后端不暴露；写侧暂缓（PUT 格式未真机验证，用 SE32/SE38）。**`part:"elementInfo"`（C1 并入，原 `adt_element_info`）**：元素信息 / F2 hover——**位置形式** `type`+`name` + 1-based `line`/`column`（可选 `source` 分析未保存文本；服务端读当前源码）；**全名形式** `fullName`（如 `SFLIGHT.CARRID`，可省略 name，新后端支持）。位置什么都描述不了时 `empty: true`（判决，非失败）。**`part:"formatted"`（C2 并入，原 `adt_format`）**：服务端 ABAP 美化器（pretty printer）——**只读**（只返回格式化文本，不写回；写回用 `adt_object_edit`）：`source` 格式化手中文本（优先），或 `type`+`name` 格式化对象 **ACTIVE** 源码。注意此时返回的 `source` 是**格式化结果**而非对象原文。
+- **入参**：`type`*（短码，矩阵行；elementInfo 全名形式 / formatted source 形可省）；`name`；`part`（'source' 默认 | 'textelements' | 'meta' | 'outline' | 'boStructure' | 'validation' | 'dynpro' | 'cua' | 'dependencies' | 'elementInfo' | 'formatted'）；`startLine`/`endLine`（行窗口）；`snapshot`（默认 true）；`method`（方法级读取：只返回该 METHOD…ENDMETHOD. 块，行号仍按全源编址）；`context`（默认 false；true 附加依赖契约序言——超类/接口优先，预算内并发拉公共契约）；`raw`（结构化型附原始 wire XML）；elementInfo/formatted：`line`/`column`/`fullName`/`source`。
+- **返回**：源码型 `uri, name, type, source, totalLines, localCopy?, snapshotHash?, contextPrologue?`；结构化型 `kind, name, properties{}/messages[]/fixedValues[]/labels{}`；包 `objects[]`；文本元素 `program, elements[] {id, key, entry, length?}, counts {symbols, selections, headings}, note?`；elementInfo `mode(position|fullName), name?, elementType?, properties{}, empty, note?`（+ `verb:'read'`）；formatted `via(source|object), name?, changed, inputLines, outputLines, source`（+ `verb:'read'`）。全量读取（≤2000 行）重放为行号化 read 卡片。
 
 ### adt_object_write 🛡
 create-or-override：`type + name + description/packageName + 内容`一步建好。无内容 = 占位创建。DDIC/CDS 类型默认写后即激活。
@@ -304,10 +304,11 @@ ABAP 代码在线调试闭环，**一个工具九个 action**。先 `setBreakpoi
 | DRAS..DTEB（S/4 2023 长尾） | P4 | P4 | P4 | P4 | source | ddic | P4 |
 
 **真实验证状态**（docs/ddic-fsops-matrix-plan.md 头部验证表）：deloitte-kic 与 impc-dev 上 13 类型全链实证通过；impc-test 为不可更改客户端（write 按画像降级）。P# 未落地格调用即按矩阵文案拒绝。
-## 12. B0 只读补全（3）— abap-atlas 差距表第一批
+## 12. B0 只读补全（2）— abap-atlas 差距表第一批
 
-> 2026-12-30 新增（B0，纯 ADT、只读、零策略门）：`adt_keyword_doc` / `adt_format` / `adt_call`。均已在 deloitte-kic（S4C）真机实测。
+> 2026-12-30 新增（B0，纯 ADT、只读、零策略门）：`adt_keyword_doc` / `adt_call`（原 4 个中的 `adt_element_info` / `adt_format` 已并入 `adt_object_read` 的 part）。均已在 deloitte-kic（S4C）真机实测。
 > **已合并（C1，`docs/toolset-consolidation.md`）**：原 `adt_element_info`（D6 元素信息）已并入 `adt_object_read {part:'elementInfo'}`——位置形 `type`+`name`+`line`+`column`（+`source`）/ 全名形 `fullName`；旧名退役（`REMOVED_TOOLSET_CONSOLIDATION_TOOLS` + `CONSOLIDATION_MIGRATION`）。协议仍为 POST `/sap/bc/adt/abapsource/codecompletion/elementinfo?uri=<uri>#start=<line>,<column>`（body 源码）/ `?fullname=`。
+> **已合并（C2，`docs/toolset-consolidation.md`）**：原 `adt_format`（I7 服务端美化器）已并入 `adt_object_read {part:'formatted'}`（`source` 文本形或 `type`+`name` 对象 ACTIVE 源码形；只读，不写回；协议 POST `/sap/bc/adt/abapsource/prettyprinter`，`text/plain`）；旧名退役（`REMOVED_TOOLSET_CONSOLIDATION_TOOLS` + `CONSOLIDATION_MIGRATION`）。否决 `adt_object_edit/write {pretty:true}`（写工具带策略门/OCC，只读美化放 read part）。
 
 ### adt_keyword_doc 🔒
 版本内语言文档（C9）：查 ABAP 关键字/语句帮助（默认家族 `abap`）以及 CDS/DCL 家族（`dcl`/`ddl`/`ddla`/`ddlx`/`dras`）。
@@ -315,13 +316,6 @@ ABAP 代码在线调试闭环，**一个工具九个 action**。先 `setBreakpoi
 - **收敛备料**：日后可并入 `adt_object_read` 的查询面或 `adt_call`。
 - **返回**：`family, query, topic?, title?, text, truncated?`（HTML 去标签后的纯文本 + 标题）。
 - **备注**：7.5x 的 dcl/ddl 家族可能 405（服务未激活），错误如实给出。
-
-### adt_format 🔒
-服务端 ABAP 美化器（I7），**只读**（只返回格式化文本，不写回；写回用 `adt_object_edit`）。
-- **入参**：`source`（格式化手中文本）或 `type`+`name`（读对象 ACTIVE 源码）；`destination`。
-- **返回**：`via(source|object), name?, changed, inputLines, outputLines, source`。
-- **协议**：POST `/sap/bc/adt/abapsource/prettyprinter`，`text/plain`。
-- **收敛备料**：日后可并入 `adt_object_edit`/`adt_object_write` 的 `pretty: true` 参数（只做格式化预览时保留只读形态）。
 
 ### adt_call 🔒
 任意只读 GET 逃生口（A4）：调 `/sap/bc/adt/` 下尚无专用工具的 GET 资源；只允许 GET（不可能经此写入）；`datapreview` 与 `$batch` 路径被拒绝（走 `adt_data_preview` / `adt_batch`）。

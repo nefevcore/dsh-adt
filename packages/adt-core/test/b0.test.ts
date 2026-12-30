@@ -118,10 +118,23 @@ test('adt_object_read part elementInfo position and fullName modes (C1)', async 
   );
 });
 
-test('adt_format formats source and reports changed', async () => {
-  const res = await by.get('adt_format')!.execute({ source: 'DATA   lv_a\nTYPE   i.' }, exec);
+test('adt_object_read part formatted formats source and reports changed (C2)', async () => {
+  const read = by.get('adt_object_read')!;
+  const res = await read.execute({ part: 'formatted', source: 'DATA   lv_a\nTYPE   i.' }, exec);
+  assert.equal(res.via, 'source');
+  assert.equal(res.verb, 'read');
   assert.equal(res.changed, true);
   assert.equal(res.source, 'DATA lv_a TYPE i.\n');
+
+  const obj = await read.execute({ type: 'CLAS', name: 'ZCL_DEMO', part: 'formatted' }, exec);
+  assert.equal(obj.via, 'object');
+  assert.equal(obj.name, 'ZCL_DEMO');
+  assert.equal(typeof obj.source, 'string');
+
+  await assert.rejects(
+    () => read.execute({ part: 'formatted' }, exec),
+    /needs `source`.*or `type` \+ `name`/,
+  );
 });
 
 test('adt_call GET escape hatch refuses controlled paths', async () => {

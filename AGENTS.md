@@ -1,6 +1,6 @@
 # AGENTS.md
 
-本仓库 `dsh-abap-adt` 直接实现 SAP ADT REST 协议（`/sap/bc/adt`）：一个协议客户端、一个进程内 mock 服务器、一个宿主无关的工具内核（39 个 `adt_*` 工具）和宿主适配（DSH 插件、可选的 Web 工作台）。不依赖 SAP 闭源库，不依赖 IDE，MIT。
+本仓库 `dsh-abap-adt` 直接实现 SAP ADT REST 协议（`/sap/bc/adt`）：一个协议客户端、一个进程内 mock 服务器、一个宿主无关的工具内核（38 个 `adt_*` 工具）和宿主适配（DSH 插件、可选的 Web 工作台）。不依赖 SAP 闭源库，不依赖 IDE，MIT。
 
 本文件是仓库规则的单一真相。其他智能体指令文件（`CLAUDE.md` 等）只指向这里，不重复规则。
 
