@@ -216,6 +216,8 @@
 
 #### O1：`adt_dumps` + `adt_gateway_errors` → `adt_error_log {source:'dump'|'gateway', ...}`
 
+> **2026-12-30 更新（已被取代）**：风栗 11:20 提议统一入口，经 kic 真机探测后扩展并更名为 **`adt_log_read`**（v1 = dump+gateway，v1.1 加 trace/sqlm；只读、零策略门）——见 [`docs/log-error-consolidation.md`](log-error-consolidation.md)。本文 O1 由该文取代（计数结论不变：推荐档 38 → 并入后 37）。
+
 - 两工具参数几乎同构（list: `user/from/to/top/skip`；detail: `dumpId+view` vs `type+transactionId`），返回都有 list/detail 两形，都是只读无门。
 - 合并后：`source` 必填（`dump`=ST22 / `gateway`=/gw/errorlog），其余参数按 source 分支条件必填。
 - **风险**：两个 SAP 服务的输出细节差异大（ST22 分节 vs 网关错误服务信息/异常/源码摘录/调用栈）；RAG 检索关键词需要两个都写全；曾长期是两个独立「ST22 / OData 错误日志」概念。若工具预算不紧，**建议保留**（本次不推荐）。
