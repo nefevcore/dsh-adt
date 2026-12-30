@@ -12,7 +12,7 @@
  * locally edited copy after verifying the server still matches).
  */
 import { defineTool, type JsonValue, type ToolHost } from '../tooldef.js';
-import { sessionCwd, DESTINATION_PARAM, OBJECT_REF_PARAMS, destinationOf, resolveToolObject, text, type ToolDeps } from './common.js';
+import { sessionCwd, DESTINATION_PARAM, OBJECT_REF_PARAMS, destinationOf, isAdtServiceUnavailable, resolveToolObject, text, type ToolDeps } from './common.js';
 import { typeLabel } from '../resolve.js';
 import { hashSource, saveSnapshot } from '../snapshots.js';
 import { findMethodBlocks } from '../abap.js';
@@ -77,7 +77,7 @@ export function outlineOf(source: string): OutlineSymbol[] {
       chainContinue = code.endsWith(',');
       continue;
     }
-    const single = /^\s*(CLASS|INTERFACE|METHOD|FORM|FUNCTION|MODULE|CLASS-METHODS|CLASS-DATA|CONSTANTS|TYPES|DATA)\s+([A-Za-z0-9_\/]+)/i.exec(code);
+    const single = /^\s*(CLASS|INTERFACE|METHOD|FORM|FUNCTION|MODULE|CLASS-METHODS|METHODS|CLASS-DATA|CONSTANTS|TYPES|DATA)\s+([A-Za-z0-9_\/]+)/i.exec(code);
     if (single) {
       const kw = single[1]!.toUpperCase();
       const name = single[2]!;
@@ -85,7 +85,7 @@ export function outlineOf(source: string): OutlineSymbol[] {
       out.push({ name, kind: kw, line, level: kw === 'METHOD' || kw === 'FORM' ? 1 : 0 });
       continue;
     }
-    const chained = /^\s*(CLASS-METHODS|CLASS-DATA|CONSTANTS|TYPES|DATA)\s*:\s*(.+)$/i.exec(code);
+    const chained = /^\s*(CLASS-METHODS|METHODS|CLASS-DATA|CONSTANTS|TYPES|DATA)\s*:\s*(.+)$/i.exec(code);
     if (chained) {
       const kw = chained[1]!.toUpperCase();
       const bodyChain = chained[2]!;
@@ -349,7 +349,18 @@ export function readTools(deps: ToolDeps, ctx?: ToolHost) {
         parsed = await entry.client.readSource(ref.uri, { version: versionArg, signal: exec.signal });
         versionLabel = versionArg;
       } else if (versionArg && versionArg !== 'saved' && versionArg !== 'latest') {
-        const versions = await entry.client.getVersions(ref.uri, { signal: exec.signal });
+        let versions;
+        try {
+          versions = await entry.client.getVersions(ref.uri, { signal: exec.signal });
+        } catch (error) {
+          if (isAdtServiceUnavailable(error)) {
+            throw new Error(
+              `adt_object_read: version history is not available for ${ref.name} on this backend (HTTP ${error.status}); ` +
+                'use version "active"/"inactive"/"saved" or adt_object_versions to inspect history',
+            );
+          }
+          throw error;
+        }
         const match = versions.find(
           (v) =>
             v.versionId === versionArg ||
