@@ -369,5 +369,14 @@ export const ENDPOINTS = {
    */
   bdefImplementationTypes: (query?: AdtQueryParams) =>
     `${ADT_BASE}/bo/behaviordefinitions/implementationtypevalues${toQuery(query)}`,
+
+  /**
+   * ADT compatibility/feature graph (2026-12-30 endpoint inventory N1):
+   * `<compatibility:graph>` with `<nodes><node nameSpace name/></nodes>` and
+   * `<edges><edge isObligatory><sourceNode/><targetNode/></edge></edges>`.
+   * Real-system evidence (deloitte-kic): 207 nodes / 105 edges, 32 KB.
+   */
+  compatibilityGraph: (query?: AdtQueryParams) =>
+    `${ADT_BASE}/compatibility/graph${toQuery(query)}`,
 } as const;
 

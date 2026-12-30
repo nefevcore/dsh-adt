@@ -32,6 +32,9 @@ import type {
   AdtBatchRequestPart,
   AdtBatchResponsePart,
   AdtCheckResult,
+  AdtCompatibilityEdge,
+  AdtCompatibilityGraph,
+  AdtCompatibilityNode,
   AdtCreateObjectRequest,
   AdtCreateObjectResult,
   AdtCreateTableResult,
@@ -1873,6 +1876,42 @@ export class AdtClient {
     });
     const text = res.text;
     return { contentType: res.headers.get('content-type') ?? '', bytes: text.length, text };
+  }
+
+  /**
+   * ADT compatibility/feature graph: GET `/sap/bc/adt/compatibility/graph`
+   * (not listed in discovery; verified on deloitte-kic 2026-12-30 — 207 nodes
+   * and 105 edges, 32 KB). Answers "which optional backend features does this
+   * system advertise" (nodes like `COM.SAP.ADT.COVERAGE / coverage`).
+   */
+  async compatibilityGraph(options: { signal?: AbortSignal } = {}): Promise<AdtCompatibilityGraph> {
+    const res = await this.request({
+      path: ENDPOINTS.compatibilityGraph(this.baseQuery()),
+      accept: 'application/xml, */*',
+      signal: options.signal,
+    });
+    const root = tryParseXml(res.text);
+    if (!root) return { nodes: [], edges: [] };
+    const nodes: AdtCompatibilityNode[] = [];
+    for (const node of children(findElement(root, 'nodes') ?? root, 'node')) {
+      const name = attr(node, 'name') ?? '';
+      const namespace = attr(node, 'nameSpace') ?? attr(node, 'namespace') ?? '';
+      if (name) nodes.push({ namespace, name });
+    }
+    const edges: AdtCompatibilityEdge[] = [];
+    for (const edge of children(findElement(root, 'edges') ?? root, 'edge')) {
+      const source = child(edge, 'sourceNode');
+      const target = child(edge, 'targetNode');
+      if (!source || !target) continue;
+      const ref = (el: XmlNode): string => `${attr(el, 'nameSpace') ?? attr(el, 'namespace') ?? ''}:${attr(el, 'name') ?? ''}`;
+      const obligatory = attr(edge, 'isObligatory');
+      edges.push({
+        from: ref(source),
+        to: ref(target),
+        ...(obligatory ? { obligatory: obligatory.toLowerCase() === 'true' } : {}),
+      });
+    }
+    return { nodes, edges };
   }
 
   /**

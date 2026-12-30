@@ -2401,6 +2401,25 @@ function hGeneratorPart({ res, url, path }: RequestCtx): void {
   res.end(JSON.stringify(body));
 }
 
+function hCompatibilityGraph({ res }: RequestCtx): void {
+  res.setHeader('Content-Type', 'application/xml; charset=utf-8');
+  res.end(
+    adtXml(
+      `<compatibility:graph xmlns:compatibility="http://www.sap.com/adt/compatibility">` +
+        `<nodes>` +
+        `<node nameSpace="COM.SAP.ADT.CORE" name="xmlFormat"/>` +
+        `<node nameSpace="COM.SAP.ADT.CORE" name="checkruns"/>` +
+        `<node nameSpace="COM.SAP.ADT.COVERAGE" name="coverage"/>` +
+        `</nodes>` +
+        `<edges>` +
+        `<edge isObligatory="true"><sourceNode nameSpace="COM.SAP.ADT.COVERAGE" name="coverage"/><targetNode nameSpace="COM.SAP.ADT.CORE" name="checkruns"/></edge>` +
+        `<edge><sourceNode nameSpace="COM.SAP.ADT.CORE" name="checkruns"/><targetNode nameSpace="COM.SAP.ADT.CORE" name="xmlFormat"/></edge>` +
+        `</edges>` +
+        `</compatibility:graph>`,
+    ),
+  );
+}
+
 function hBdefImplementationTypes({ res, url }: RequestCtx): void {
   const name = (url.searchParams.get('name') ?? '').trim().toUpperCase();
   res.setHeader('Content-Type', 'application/vnd.sap.adt.nameditems.v1+xml; charset=utf-8');
@@ -2561,6 +2580,7 @@ const ROUTES: Route[] = [
   { method: 'GET', match: (c) => c.path === '/atc/variants', handler: hAtcVariants },
   { method: 'GET', match: (c) => /^\/docu\/[^/]+\/langu$/.test(c.path), handler: hKeywordDoc },
   // B1 routes (RAP / service bindings)
+  { method: 'GET', match: (c) => c.path === '/compatibility/graph', handler: hCompatibilityGraph },
   { method: 'GET', match: (c) => c.path === '/repository/generators', handler: hGenerators },
   {
     method: 'GET',

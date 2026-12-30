@@ -86,6 +86,25 @@ export interface AdtNamedItem {
   data?: string;
 }
 
+/** One node of the ADT compatibility graph. */
+export interface AdtCompatibilityNode {
+  namespace: string;
+  name: string;
+}
+
+/** One directed edge of the ADT compatibility graph (`from`/`to` = `namespace:name`). */
+export interface AdtCompatibilityEdge {
+  from: string;
+  to: string;
+  obligatory?: boolean;
+}
+
+/** The ADT compatibility/feature graph (`/sap/bc/adt/compatibility/graph`). */
+export interface AdtCompatibilityGraph {
+  nodes: AdtCompatibilityNode[];
+  edges: AdtCompatibilityEdge[];
+}
+
 /** One hit of an object search. */
 export interface AdtObjectSearchHit {
   objectName: string;

@@ -129,6 +129,32 @@ test('BDEF implementation types: adt_object_types lists global values and per-en
   );
 });
 
+test('adt_system_info compatibility graph reports nodes/namespaces/edges', async () => {
+  const res = await by.get('adt_system_info')!.execute({ compatibility: true }, exec);
+  const c = res.compatibility as {
+    nodeCount: number;
+    edgeCount: number;
+    namespaceCount: number;
+    namespaces: string[];
+    nodes: Array<{ namespace: string; name: string }>;
+    edges: Array<{ from: string; to: string; obligatory?: boolean }>;
+  };
+  assert.equal(c.nodeCount, 3);
+  assert.equal(c.edgeCount, 2);
+  assert.equal(c.namespaceCount, 2);
+  assert.deepEqual(c.namespaces, ['COM.SAP.ADT.CORE', 'COM.SAP.ADT.COVERAGE']);
+  assert.equal(c.nodes.find((n) => n.name === 'coverage')?.namespace, 'COM.SAP.ADT.COVERAGE');
+  assert.deepEqual(c.edges[0], {
+    from: 'COM.SAP.ADT.COVERAGE:coverage',
+    to: 'COM.SAP.ADT.CORE:checkruns',
+    obligatory: true,
+  });
+  assert.equal(c.edges[1]!.obligatory, undefined);
+
+  const plain = await by.get('adt_system_info')!.execute({}, exec);
+  assert.equal(plain.compatibility, undefined);
+});
+
 test('F11: adt_object_read DDLA reads annotation definition source', async () => {
   const res = await by.get('adt_object_read')!.execute({ type: 'DDLA', name: 'ABAPCATALOG' }, exec);
   assert.match(String(res.source), /annotation AbapCatalog/);
