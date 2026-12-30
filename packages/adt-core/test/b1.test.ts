@@ -155,6 +155,13 @@ test('adt_system_info compatibility graph reports nodes/namespaces/edges', async
   assert.equal(plain.compatibility, undefined);
 });
 
+test('classification supported types: adt_object_types lists the backend classification type names', async () => {
+  const res = await by.get('adt_object_types')!.execute({ classificationTypes: true }, exec);
+  const c = res.classificationTypes as { count: number; items: Array<{ name: string }> };
+  assert.equal(c.count, 3);
+  assert.deepEqual(c.items.map((i) => i.name), ['CLAS', 'TABL', 'DTEL']);
+});
+
 test('F11: adt_object_read DDLA reads annotation definition source', async () => {
   const res = await by.get('adt_object_read')!.execute({ type: 'DDLA', name: 'ABAPCATALOG' }, exec);
   assert.match(String(res.source), /annotation AbapCatalog/);

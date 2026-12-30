@@ -46,7 +46,8 @@ export function creatableTypeTools(deps: ToolDeps) {
         'With `generators: true`: the repository object generators advertised by this backend (RAP UI/Web API service wizards + business configuration; `/repository/generators` Atom feed). ' +
         "With `generator` (an id from that list) + optional `generatorPart` ('content' default | 'schema' | 'uiconfig') and `referencedObject` (URI, required by content on real backends): " +
         "read that generator's wizard definition JSON (content = pre-filled input structure; schema = JSON Schema; uiconfig = `sap.adt.*` form annotations). " +
-        "With `bdefImplementationTypes: true`: the BDEF implementation-type values named-item list (`/bo/behaviordefinitions/implementationtypevalues{?name}`) — pass `entityName` (a CDS view entity suitable for a behavior definition, e.g. I_SALESORDERITEM) to get its allowed types (`Managed;Unmanaged`; 422 when the entity is not suitable).",
+        "With `bdefImplementationTypes: true`: the BDEF implementation-type values named-item list (`/bo/behaviordefinitions/implementationtypevalues{?name}`) — pass `entityName` (a CDS view entity suitable for a behavior definition, e.g. I_SALESORDERITEM) to get its allowed types (`Managed;Unmanaged`; 422 when the entity is not suitable). " +
+        'With `classificationTypes: true`: the object-type names the classification API accepts (`/classifications/api/supportedTypes`).',
       parameters: {
         name: {
           type: 'string',
@@ -102,6 +103,11 @@ export function creatableTypeTools(deps: ToolDeps) {
           type: 'string',
           description:
             'bdefImplementationTypes mode: CDS view entity name passed as the `name` query parameter (e.g. I_SALESORDERITEM). Real backends answer 422 when the entity is not suitable for creating a behavior definition.',
+        },
+        classificationTypes: {
+          type: 'boolean',
+          description:
+            'Classification types mode: list the object-type names supported by the backend classification API (named items).',
         },
         ...DESTINATION_PARAM,
       },
@@ -203,6 +209,25 @@ export function creatableTypeTools(deps: ToolDeps) {
                 },
               },
             },
+            classificationTypes: {
+              type: 'object',
+              additionalProperties: false,
+              properties: {
+                count: { type: 'integer' },
+                items: {
+                  type: 'array',
+                  items: {
+                    type: 'object',
+                    additionalProperties: false,
+                    properties: {
+                      name: { type: 'string', required: true },
+                      description: { type: 'string' },
+                      data: { type: 'string' },
+                    },
+                  },
+                },
+              },
+            },
             count: { type: 'integer' },
             types: {
               type: 'array',
@@ -242,6 +267,17 @@ export function creatableTypeTools(deps: ToolDeps) {
             ];
             const rendered = lines.join('\\n');
             return text(rendered.length > 6000 ? `${rendered.slice(0, 6000)}\\n… (truncated; full JSON in the structured result)` : rendered);
+          }
+          if (value.classificationTypes !== undefined) {
+            const c = value.classificationTypes;
+            return text(
+              [
+                `Classification supported types: ${c.count ?? c.items?.length ?? 0}`,
+                ...(c.items ?? []).map(
+                  (i) => `- ${i.name}${i.description ? ` — ${i.description}` : ''}${i.data ? ` [${i.data}]` : ''}`,
+                ),
+              ].join('\\n'),
+            );
           }
           if (value.bdefImplementationTypes !== undefined) {
             const b = value.bdefImplementationTypes;
@@ -370,6 +406,12 @@ export function creatableTypeTools(deps: ToolDeps) {
               data,
             },
           };
+        }
+
+        // ---- classification supported types (C12) -----------------------------
+        if (args.classificationTypes === true) {
+          const items = await entry.client.listClassificationTypes({ signal: exec.signal });
+          return { classificationTypes: { count: items.length, items } };
         }
 
         // ---- BDEF implementation-type values ----------------------------------

@@ -378,5 +378,14 @@ export const ENDPOINTS = {
    */
   compatibilityGraph: (query?: AdtQueryParams) =>
     `${ADT_BASE}/compatibility/graph${toQuery(query)}`,
+
+  /**
+   * Supported classification types (C12 helper): named-item list of the
+   * object-type names the backend's classification API accepts. Real-system
+   * evidence (deloitte-kic): 200, 18 items (BADI_DEF, CDS_STOB, CLAS, DOMA,
+   * DTEL, FUNC, INTF, MSAG, SHLP, TABL, TTYP, TYPE, …).
+   */
+  classificationSupportedTypes: (query?: AdtQueryParams) =>
+    `${ADT_BASE}/classifications/api/supportedTypes${toQuery(query)}`,
 } as const;
 

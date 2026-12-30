@@ -1915,6 +1915,32 @@ export class AdtClient {
   }
 
   /**
+   * Classification supported types (C12 helper): named-item list from
+   * `/classifications/api/supportedTypes` (kic: 200, 18 type names such as
+   * CLAS/TABL/DTEL). Read-only catalog.
+   */
+  async listClassificationTypes(options: { signal?: AbortSignal } = {}): Promise<AdtNamedItem[]> {
+    const res = await this.request({
+      path: ENDPOINTS.classificationSupportedTypes(this.baseQuery()),
+      accept: 'application/vnd.sap.adt.nameditems.v1+xml, application/xml',
+      signal: options.signal,
+    });
+    const root = tryParseXml(res.text);
+    if (!root) return [];
+    const out: AdtNamedItem[] = [];
+    for (const item of children(root, 'namedItem')) {
+      const name = childText(item, 'name');
+      if (!name) continue;
+      out.push({
+        name,
+        description: childText(item, 'description') || undefined,
+        data: childText(item, 'data') || undefined,
+      });
+    }
+    return out;
+  }
+
+  /**
    * BDEF implementation-type values (F9/F10 helper): named-item list from
    * `/bo/behaviordefinitions/implementationtypevalues{?name}`. Without `name`
    * the backend returns the global values (kic: empty list); with `name` =

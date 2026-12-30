@@ -2401,6 +2401,20 @@ function hGeneratorPart({ res, url, path }: RequestCtx): void {
   res.end(JSON.stringify(body));
 }
 
+function hClassificationTypes({ res }: RequestCtx): void {
+  res.setHeader('Content-Type', 'application/xml; charset=utf-8');
+  res.end(
+    adtXml(
+      `<nameditem:namedItemList xmlns:nameditem="http://www.sap.com/adt/nameditem">` +
+        `<nameditem:totalItemCount>3</nameditem:totalItemCount>` +
+        `<nameditem:namedItem><nameditem:name>CLAS</nameditem:name><nameditem:description/><nameditem:data/></nameditem:namedItem>` +
+        `<nameditem:namedItem><nameditem:name>TABL</nameditem:name><nameditem:description/><nameditem:data/></nameditem:namedItem>` +
+        `<nameditem:namedItem><nameditem:name>DTEL</nameditem:name><nameditem:description/><nameditem:data/></nameditem:namedItem>` +
+        `</nameditem:namedItemList>`,
+    ),
+  );
+}
+
 function hCompatibilityGraph({ res }: RequestCtx): void {
   res.setHeader('Content-Type', 'application/xml; charset=utf-8');
   res.end(
@@ -2580,6 +2594,7 @@ const ROUTES: Route[] = [
   { method: 'GET', match: (c) => c.path === '/atc/variants', handler: hAtcVariants },
   { method: 'GET', match: (c) => /^\/docu\/[^/]+\/langu$/.test(c.path), handler: hKeywordDoc },
   // B1 routes (RAP / service bindings)
+  { method: 'GET', match: (c) => c.path === '/classifications/api/supportedTypes', handler: hClassificationTypes },
   { method: 'GET', match: (c) => c.path === '/compatibility/graph', handler: hCompatibilityGraph },
   { method: 'GET', match: (c) => c.path === '/repository/generators', handler: hGenerators },
   {
