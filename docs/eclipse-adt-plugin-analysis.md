@@ -1,6 +1,6 @@
 # 本机 Eclipse SAP ADT 插件解包分析（F10 / F3 / RAP 线索）— 2026-12-30
 
-> 状态：**分析记录 + F10 创建已落地（2026-12-30 实施）**：`adt_object_write {type:'CLAS', behaviorDefinition}` 已实现（stateless 创建 + `class:category="behaviorPool"` + `class:rootEntityRef`；kic $TMP 正例已验并清零）；`lhc_*` 与 F3 仍为调研。
+> 状态：**分析记录 + F10 创建已落地（2026-12-30 实施）+ 第三轮（2026-12-30）F3 已落地 / LHC 结论已定**：`adt_object_write {type:'CLAS', behaviorDefinition}` 已实现（stateless 创建 + `class:category="behaviorPool"` + `class:rootEntityRef`；kic $TMP 正例已验并清零）；**F3 已实现** `adt_object_read {part:'elementInfo', ddlPath}`（GET `/ddic/ddl/elementinfo`，`<实体>.<字段>` 路径）；**`lhc_*` 结论：kic 服务端不生成（模板只产 146 字符最小骨架），不落实现**。
 > 2026-12-30 第二轮（系统化抽取）：扩展到两处插件集全部 `com.sap.adt.*` jar（279 个最新 bundle），抽出端点/查询参数/媒体类型/关系 URI 总表（§8），回填 130 条差距表 57 条证据，并补齐 RAP 生成器 content 正文结构（§8.8）。
 > 目的：回应风栗 11:22 的要求——解包本机 Eclipse SAP ADT 插件，为两处「需看 Eclipse 实际请求」的卡点找答案：
 > ① F10 RAP 处理器骨架（behaviorPool 创建时 behaviorDefinition 的传递方式、`lhc_*` 生成器端点）；
@@ -13,9 +13,9 @@
 | 项 | 结论 | 状态 |
 |---|---|---|
 | **F10 behaviorDefinition 传递方式** | **已解**：不是查询参数，也不是根属性，而是 class 创建 XML 的子元素 **`<class:rootEntityRef adtcore:name="<BDEF>" adtcore:type="BDEF/BDO" adtcore:uri="/sap/bc/adt/bo/behaviordefinitions/<小写>"/>`**（与根属性 `class:category="behaviorPool"` 同时给）。kic 真机 POST `/sap/bc/adt/oo/classes?package=$TMP` → 200，服务器生成 `CLASS … PUBLIC ABSTRACT FINAL FOR BEHAVIOR OF <bdef> .`。 | ✅ 真机验证（临时类已删） |
-| **F10 `lhc_*` 生成** | **未完全解**。插件里没有任何 `lhc` 字面量；行为实现创建走 Eclipse 类向导（`NewBehaviorClassWizard`）：`category=behaviorPool` + `rootEntityRef=BDEF` + 在类数据上挂模板 **`abapsource:template name="IF_BEHAVIOR_CLASS_GENERATION"`（property key `Dummy`）**。kic 真机带模板建 $TMP 类（`ZADT_F10_BP3`）仍只生成空骨架、无 `lhc_*`（已删，404）→ 触发条件另在（BDEF 内容/激活状态/后续服务端生成动作），未决。 | ◐ 线索已找到，未复现 |
+| **F10 `lhc_*` 生成** | **结论：kic 服务端不生成；不落实现**（第三轮 2026-12-30）。按 `NewBehaviorClassWizard` 原样（`category=behaviorPool`、`final=true`、`abapsource:template name="IF_BEHAVIOR_CLASS_GENERATION"` + property `Dummy`、`include(testclasses)`、`rootEntityRef`，XSD 序 packageRef→template→include→rootEntityRef）在 kic 对**合法已激活 BDEF**（根视图实体 `ZADT_LHC_V2` + 同名 BDEF `managed implementation in class zbp_zadt_lhc_v2 unique; strict(2)` + entity 级 `implementation in class` / `persistent table` / `lock master` / `authorization master ( instance )` / create·update·delete / mapping）建 $TMP 行为池类：模板**生效**（骨架从 211 字符变为 146 字符 `CLASS … FOR BEHAVIOR OF … .`），但源码**始终无 `CLASS lhc_*`**；BDEF 再激活 + 类激活均成功无报错，仍是 146 字符；`adt_quickfix` 在 `implementation in class` 行无提案；`IF_BEHAVIOR_CLASS_GENERATION` 在 279 bundle 中零字面量（只有 wizard 用常量）；RAP 生成器 `validation/preview` 需 `referencedObject`/`metadata` 请求体（未走生成）。→ 无服务端端点可打，客户端也无 lhc 模板；要 lhc 骨架只能客户端 scaffold（写类本地类型 include）。 | ⛔ 结论已定（不落实现） |
 | **F3 elementinfo 请求形态** | **已确认**：`/sap/bc/adt/ddic/ddl/elementinfo`，`path` 参数（可多值）+ 5 个可选布尔（`getFullTypeFieldInformation` / `getLabelTextsOfDataElementForFields` / `getTargetForAssociation` / `getSecondaryObjects` / `getExtensionViews`）；**POST 模式**（带 `text/plain` DDL 源正文）`path` 必须 `$node` 开头（`DDDDL_HIERARCHY…` → 400 `Path does not start with $node`）；只有**无源 GET 模式**客户端才会把 `$node.<rest>` 改写成 `DDDDL_HIERARCHY<rest>`。 | ✅ 结构性确认 |
-| **F3 字段 path 的合格写法** | **仍未成功**：`$node` → 200 返回 `DDDDL_HIERARCHY` 的 elementInfo（7,216 B）；`$node->X` / `$node.0` / `$node.1` / `$node.-1` → 同样回退到 DDDDL_HIERARCHY；`$node.<字段>`（试过 `DisplayId`/`display_id`/`status`/`SalesOrder`/`I_SALESORDERITEM->SalesOrder`/`SATC_AC_RSTIS_DV.display_id` 等）→ 200 但空 `<abapsource:properties/>`。完整合格 path 由客户端 `DdlPathQualificationService` 生成（parser + 别名解析），未完整复刻。 | ◐ 请求面无误，值域未决 |
+| **F3 字段 path 的合格写法** | **已解并落地（第三轮）**：`$node.*` 只属于 **POST 带源码**模式（且只对 CDS 层次节点伪实体 DDDDL_HIERARCHY 有效：`$node.node_id`/`$node.hierarchy_rank` 等有属性；`$node.<普通字段>` 200 空）。**普通字段走 GET 无正文模式**：客户端把 DDL 解析器限定后的 `<实体/数据源>.<字段>`（如 `I_SALESORDERITEM.SalesOrder`、`ZADT_LHC_ROOT.Id`、`zadt_lhc_tab.id`）直接 GET `/sap/bc/adt/ddic/ddl/elementinfo?path=…`（`$node.` 改写为 `DDDDL_HIERARCHY.`）；kic 200 返回 STOB/DOF / TABL/DTF elementInfo。已实现 `adt_object_read {part:'elementInfo', ddlPath, ddlFlags?}`。 | ✅ 已落地 |
 | **RAP 新线索** | ① **对象生成器** `GET /sap/bc/adt/repository/generators`（Accept `application/atom+xml;type=feed`）kic 200：`smbc`、`uiservice`（RAP UI Service）、`webapiservice`（RAP Web API Service），各带 `/content|/schema|/uiconfig|/validation|/preview`；② **BDEF 关系清单**（`BdefUriDiscovery`）：`bdef/parserinfo|formatter|validation|codecompletion|elementinfo|implementationtypevalues|extensions|interfaces`、`docu/bdef/langu`；③ BDEF 元素信息端点 `/sap/bc/adt/bo/behaviordefinitions/codecompletion/elementinfo`；④ 类名校验接口参数（含 `behaviorDefinition`）。 | 记录备查 |
 
 ---
@@ -117,6 +117,20 @@ ENDCLASS.
 - `POST` → 200；读源码仍是同一个 222 字符空骨架，**无 `lhc_*`**（`has lhc_: false`，`FOR BEHAVIOR OF: true`）。临时类 `ZADT_F10_BP3` 已用引擎删除（404 确认）。
 - 解释：模板可能是 Eclipse 侧/后端在特定条件下使用的生成标记（例如 BDEF 含需要实现的方法/动作、BDEF 已激活、或需要后续激活/生成调用）；kic 的 `Z162969_DEMO1` 上未触发。**lhc_* 触发条件未决**。
 
+### 2.4 第三轮（2026-12-30）：合法 BDEF 全流程复测 → 结论：kic 服务端不生成 `lhc_*`
+
+按 `NewBehaviorClassWizard` 字节码原样构造（a) 建根视图实体 + 同名 BDEF（**BDEF 名必须等于根视图实体名**；头行 `managed implementation in class zbp_… unique; strict(2)`；实体级 `implementation in class … unique` / `persistent table` / `lock master` / `authorization master ( instance )` / `create;update;delete;` / `mapping`）→ 激活成功（`adtcore:version="active"`）；(b) 类创建 POST 带 `class:category="behaviorPool"`、`class:final="true"`、`<abapsource:template abapsource:name="IF_BEHAVIOR_CLASS_GENERATION"><abapsource:property abapsource:key="Dummy"/></abapsource:template>`、`<class:include class:includeType="testclasses" adtcore:type="CLAS/OC" adtcore:name="CLAS/OC"/>`、`<class:rootEntityRef>`；XSD 序 `packageRoot → template → include → rootEntityRef`（否则 400 `ExceptionResourceWrongData`）。kic 结果：
+
+| 试验 | 结果 |
+|---|---|
+| 带模板创建（v4/v3/v2/v1 CT、rootEntityRef 类型 BDEF/BDO、STOB/DO、仅 name 都试） | POST 200；源码 = **146 字符最小骨架** `CLASS <cls> DEFINITION PUBLIC ABSTRACT FINAL FOR BEHAVIOR OF <view>. ENDCLASS. … IMPLEMENTATION. ENDCLASS.`（无模板时 211 字符带 `PUBLIC SECTION/PROTECTED SECTION/PRIVATE SECTION`），**无 `CLASS lhc_*`** |
+| BDEF 再激活（类已存在） / 类激活 / 两者同激活 | 成功（items 空）→ 源码仍 146 字符、无 lhc |
+| `adt_quickfix` 在 BDEF `implementation in class` 行（4:10 / 4:28 / 4:45） | 提案 0 |
+| 局部 `IF_BEHAVIOR_CLASS_GENERATION` 追踪 | 279 bundle 中只有 `NewBehaviorClassWizard` 引用此名（客户端常量）；无 `lhc_` 字面量 |
+| RAP 生成器 `uiservice` `validation`/`preview` | validation 需 `?referencedObject=`；preview 需 XML `metadata` 请求体（未走生成，留线索） |
+
+结论：模板合法且生效（产出行为池最小骨架），但 kic（S4C）内核**不生成 `lhc_*` 本地处理器类**；没有可打的生成端点，也无客户端模板 → 引擎不落 lhc 自动生成（需要时客户端 scaffold，把 handler 方法桩写入类本地类型 include）。BDEF 名≠根实体名时激活报 `Type "<BDEF>" is unknown`（另一条可复用的校验规则）。临时对象已清（除 `ZBP_ZADT_LHC_ROOT` 残留编辑锁待过期）。
+
 ---
 
 ## 3. F3：`/sap/bc/adt/ddic/ddl/elementinfo` 的 path 机制
@@ -164,6 +178,23 @@ ENDCLASS.
 2. 字段级 path 的合格形态仍未复现——`DdlPathQualificationService` 用完整 DDL parser 生成路径，接受 `$node.<…>` 但 kic 上未命中元素（可能是层次/节点专用语法与字段级语法不同，或需带 `$projection.`/完全限定名等，本次试探均未命中）；
 3. 后续未决项：用更完整的字节码还原 `qualifyPathAndReplaceAliases` 的输出，或在 Eclipse 侧打印/抓包实际 `path` 值；在拿到一个真实非空 path 之前，**不落 F3 实现**。
 
+### 3.3 第三轮结论（2026-12-30）：GET 模式直接可用 → 已实现
+
+重新对照 `DdlElementInfoService.getElementInfoInternal` 字节码：predicate `lambda$0` 只对 `path.startsWithIgnoreQuotesAndCase("$node")` 的路径走「POST 带源/改写 DDDDL_HIERARCHY」分支；**不含 `$node` 前缀的限定路径走普通 GET**（`getUriforSimpleRequest` 直接塞 `path`），即 `<实体或数据源>.<字段>`（如 `I_SALESORDERITEM.SalesOrder`、`ZADT_LHC_ROOT.Id`、`zadt_lhc_tab.id`）。kic 真机 GET 全部 200：
+
+| path（GET，无正文） | HTTP | 返回 |
+|---|---|---|
+| `I_SALESORDERITEM.SalesOrder` | 200 | `STOB/DOF SalesOrder`：`ddicIsKey:true`、`ddicDataElement:vdm_sales_order`、`ddicDataType:char`、`ddicLength:000010`、`ddicHeading/LabelShort/LabelMedium/LabelLong`、`parentName:i_salesorderitem` + `documentation: Sales Order`（1,494 B） |
+| `ZADT_LHC_ROOT.Id`（+`getFullTypeFieldInformation=true`） | 200 | `STOB/DOF Id`：key/char/000010 + `ddicBaseTable:zadt_lhc_root`、`ddicBaseTableField:id`（816 B） |
+| `zadt_lhc_tab.id` | 200 | `TABL/DTF id`：key/char/000010 + `documentation: ID`（758 B） |
+| `$node.node_id`（客户端改写成 `DDDDL_HIERARCHY.node_id`） | 200 | `STOB/DOF node_id`：`sstring` 001333、`parentName:ddddl_hierarchy`、shorttext “Node id inferred from hierarchy source” |
+| `$node.node_id` **不**改写（直接发给服务端） | 200 | **空** properties（GET 模式服务端不认识 `$node`——改写是客户端职责） |
+| 未知字段（`I_SALESORDERITEM.NoSuchFieldX`） | 200 | 空 elementInfo（`properties:{}`，无 name — 判决不是失败） |
+| 多条 `path` 参数（`path=a&path=b`） | 200 | 只处理第一条（返回 a 的结果） |
+| POST 带源 + `$node.node_id` / `$node.hierarchy_rank` | 200 | 有属性（DDDDL_HIERARCHY 字段）；POST 带源 + 普通字段 `$node.Id` → 200 空；无 `$node` 前缀 → 400 `Path does not start with $node` |
+
+落实现：协议 `ENDPOINTS.ddlElementInfo` + `client.ddlElementInfo(path, flags)`（GET，`$node` 前缀改写为 `DDDDL_HIERARCHY`；flags 仅 true 发送；`parseElementInfo` 增 `uri`/`documentation`）；工具 `adt_object_read {part:'elementInfo', ddlPath, ddlFlags?}`（`mode:'ddlPath'`，省略 name/type）；mock `hDdlElementInfo` + 测试（`b1.test.ts` F3）。
+
 ---
 
 ## 4. 顺带找到的 RAP 相关端点线索（kic 可达性）
@@ -204,8 +235,8 @@ ENDCLASS.
 
 1. **F10 可落**（小改、纯机械）：**已落地（2026-12-30 实施）**
    - 已实现：`adt_object_write {type:'CLAS'}` 增可选参数 `behaviorDefinition`，在 `buildCreateObjectRequest`（`packages/adt-protocol/src/client.ts`）为 CLAS 增加 `class:category="behaviorPool"` 与子元素 `<class:rootEntityRef adtcore:name=… adtcore:type="BDEF/BDO" adtcore:uri=/sap/bc/adt/bo/behaviordefinitions/<lower>/>`；**新发现并修正**：kic 上 behaviorPool 创建必须走 **stateless**（`stateful: !behaviorDefinition`）——带 `x-sap-adt-sessiontype: stateful` 建池类会 POST 200 但随后 GET 一律 400 `ExceptionResourceWrongData: Resource <name>: wrong input data for processing`。kic 真机：BDEF `Z162969_DEMO1` → `$TMP` 建 `ZADT_F10_ENG1` → 读源码 15 行 `FOR BEHAVIOR OF z162969_demo1 .` → 删除 `deleted:true` → GET 404（ENG1..10 全部 404 确认）。
-   - 生成的是空骨架（无 `lhc_*`）；「生成处理器/`lhc_*`」仍需后续调研（模板 `IF_BEHAVIOR_CLASS_GENERATION` 已确认但未在 kic 触发，可能与 BDEF 内容/激活有关）。
-2. **F3 暂不落**：请求面已确认，但字段 path 未命中；继续解 `DdlPathQualificationService` 或用 Eclipse 实际请求抓包，拿到一个真实非空 `path` 再实现。
+   - 生成的是空骨架（无 `lhc_*`）；「生成处理器/`lhc_*`」第三轮已定论（见 §2.4：模板只把骨架换成 146 字符最小骨架，服务端不产 `lhc_*`）。
+2. **F3 已落（第三轮）**：改用 GET 无正文模式 + 限定路径 `<实体>.<字段>`（见 §3.3）；`adt_object_read {part:'elementInfo', ddlPath, ddlFlags?}` 已实现并经 kic 真机验证。
 3. **新线索可入下一批调研**：RAP 生成器集合端点（kic 有 `uiservice`/`webapiservice`/`smbc`）、BDEF `codecompletion/elementinfo` 与 `implementationtypevalues`、类名校验的 `behaviorDefinition/superClass/template` 参数。
 
 ---
@@ -214,8 +245,8 @@ ENDCLASS.
 
 | 未决项 | 现状 | 下一步 |
 |---|---|---|
-| `lhc_*` 本地处理器类生成 | 客户端无 `lhc` 字面量；模板 `IF_BEHAVIOR_CLASS_GENERATION` 已找到但带模板建类仍无 `lhc_*` | 换一个含未实现方法/动作的 BDEF、或激活后再看；或解码 BDEF 编辑器“生成行为实现”动作的服务端请求 |
-| F3 字段级 `path` | 请求形态确认；字段路径均为空 properties | 反编译 `DdlPathQualificationService.qualifyPathAndReplaceAliases` 的产出字符串，或抓 Eclipse 实际请求 |
+| `lhc_*` 本地处理器类生成 | **结论已定（第三轮）**：合法已激活 BDEF + wizard 原样模板建池类，模板生效（146 字符最小骨架）但服务端不产 `lhc_*`；再激活/激活类/quickfix 均无；客户端无 lhc 字面量。→ 不落实现；需要时客户端 scaffold 写类本地类型 include | —（已收口） |
+| F3 字段级 `path` | **已落地（第三轮）**：GET `/ddic/ddl/elementinfo?path=<实体>.<字段>`（`$node.` 改写 `DDDDL_HIERARCHY.`）→ `adt_object_read {part:'elementInfo', ddlPath}`；见 §3.3 | —（已收口） |
 | RAP 对象生成器生成动作 | 集合/链接已知，content 需 `referencedObject`；生成 POST 未试 | 取一个 `referencedObject`（如 DDLS）走 schema/content/preview 流程 |
 | BDEF implementationtypevalues / template 流程 | 关系名已知，未调用 | 按 nameditem 模板取实现类型值，尝试带 `implementation_type` 模板建 BDEF |
 
