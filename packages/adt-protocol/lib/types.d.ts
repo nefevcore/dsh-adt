@@ -533,6 +533,12 @@ export interface AdtCreateObjectRequest {
     subclass?: string;
     /** For CLAS: use the default (global class) when true. */
     defaultValues?: boolean;
+    /**
+     * For CLAS: create a RAP behavior-pool class (`class:category="behaviorPool"`)
+     * whose root entity is this BDEF (`<class:rootEntityRef adtcore:name=…
+     * adtcore:type="BDEF/BDO" adtcore:uri="/sap/bc/adt/bo/behaviordefinitions/<lower>"/>`).
+     */
+    behaviorDefinition?: string;
     /** Transport request when a package requires one. */
     transport?: string;
     /** Additional properties passed to the create dialog service. */

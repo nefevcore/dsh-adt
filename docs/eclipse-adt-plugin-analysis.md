@@ -1,6 +1,6 @@
 # 本机 Eclipse SAP ADT 插件解包分析（F10 / F3 / RAP 线索）— 2026-12-30
 
-> 状态：**分析记录（零代码改动；仅本地解包与只读/临时对象探测）**。
+> 状态：**分析记录 + F10 创建已落地（2026-12-30 实施）**：`adt_object_write {type:'CLAS', behaviorDefinition}` 已实现（stateless 创建 + `class:category="behaviorPool"` + `class:rootEntityRef`；kic $TMP 正例已验并清零）；`lhc_*` 与 F3 仍为调研。
 > 目的：回应风栗 11:22 的要求——解包本机 Eclipse SAP ADT 插件，为两处「需看 Eclipse 实际请求」的卡点找答案：
 > ① F10 RAP 处理器骨架（behaviorPool 创建时 behaviorDefinition 的传递方式、`lhc_*` 生成器端点）；
 > ② F3 CDS 字段信息（`POST /sap/bc/adt/ddic/ddl/elementinfo?path=…` 的 path 语法）。
@@ -199,10 +199,10 @@ ENDCLASS.
 
 ---
 
-## 5. 对引擎的落地建议（本轮未改代码）
+## 5. 对引擎的落地建议（F10 已落地；其余待办）
 
-1. **F10 可落**（小改、纯机械）：
-   - `adt_object_write {type:'CLAS'}` 增可选参数 `behaviorDefinition`（+ 可选 `classCategory:'behaviorPool'`），在 `buildCreateObjectRequest`（`packages/adt-protocol/src/client.ts`）为 CLAS 增加 `class:category="behaviorPool"` 与子元素 `<class:rootEntityRef adtcore:name=… adtcore:type="BDEF/BDO" adtcore:uri=/sap/bc/adt/bo/behaviordefinitions/<lower>/>`；
+1. **F10 可落**（小改、纯机械）：**已落地（2026-12-30 实施）**
+   - 已实现：`adt_object_write {type:'CLAS'}` 增可选参数 `behaviorDefinition`，在 `buildCreateObjectRequest`（`packages/adt-protocol/src/client.ts`）为 CLAS 增加 `class:category="behaviorPool"` 与子元素 `<class:rootEntityRef adtcore:name=… adtcore:type="BDEF/BDO" adtcore:uri=/sap/bc/adt/bo/behaviordefinitions/<lower>/>`；**新发现并修正**：kic 上 behaviorPool 创建必须走 **stateless**（`stateful: !behaviorDefinition`）——带 `x-sap-adt-sessiontype: stateful` 建池类会 POST 200 但随后 GET 一律 400 `ExceptionResourceWrongData: Resource <name>: wrong input data for processing`。kic 真机：BDEF `Z162969_DEMO1` → `$TMP` 建 `ZADT_F10_ENG1` → 读源码 15 行 `FOR BEHAVIOR OF z162969_demo1 .` → 删除 `deleted:true` → GET 404（ENG1..10 全部 404 确认）。
    - 生成的是空骨架（无 `lhc_*`）；「生成处理器/`lhc_*`」仍需后续调研（模板 `IF_BEHAVIOR_CLASS_GENERATION` 已确认但未在 kic 触发，可能与 BDEF 内容/激活有关）。
 2. **F3 暂不落**：请求面已确认，但字段 path 未命中；继续解 `DdlPathQualificationService` 或用 Eclipse 实际请求抓包，拿到一个真实非空 `path` 再实现。
 3. **新线索可入下一批调研**：RAP 生成器集合端点（kic 有 `uiservice`/`webapiservice`/`smbc`）、BDEF `codecompletion/elementinfo` 与 `implementationtypevalues`、类名校验的 `behaviorDefinition/superClass/template` 参数。

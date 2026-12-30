@@ -64,6 +64,12 @@ export function objectTools(deps: ToolDeps) {
         description: 'Development package; use $TMP for local objects.',
       },
       transport: { type: 'string', description: 'Transport request number when the package requires one.' },
+      behaviorDefinition: {
+        type: 'string',
+        description:
+          'CLAS only (F10): create a RAP behavior-pool class bound to this BDEF — sets class:category="behaviorPool" and ' +
+          'adds class:rootEntityRef (BDEF/BDO) to the create XML; the backend generates `CLASS … FOR BEHAVIOR OF <BDEF>`.',
+      },
       source: {
         type: 'string',
         description:
@@ -143,6 +149,21 @@ export function objectTools(deps: ToolDeps) {
       entry.policy.assertEditAllowed(packageName, 'adt_create_object');
       const transport = optStr(args.transport);
       assertExplicitTransport(entry.policy, transport, 'adt_create_object');
+      // F10: behaviorDefinition = RAP behavior-pool class create; CLAS only.
+      const rawBdef = optStr(args.behaviorDefinition)?.trim();
+      let behaviorDefinition: string | undefined;
+      if (rawBdef !== undefined) {
+        if (String(args.type).toUpperCase() !== 'CLAS') {
+          throw new Error('adt_create_object: `behaviorDefinition` is supported for type CLAS only');
+        }
+        const bdef = rawBdef.toUpperCase();
+        if (!/^[A-Z][A-Z0-9_]*$/.test(bdef)) {
+          throw new Error(
+            `adt_create_object: \`behaviorDefinition\` must be a BDEF name (e.g. ZMY_BDEF), got '${rawBdef}'`,
+          );
+        }
+        behaviorDefinition = bdef;
+      }
 
       // TABL one-step flow: fields given → create from generated DDIC 2.0 DDL
       // and activate in one call (see client.createTable).
@@ -204,6 +225,7 @@ export function objectTools(deps: ToolDeps) {
             description: String(args.description ?? ''),
             packageName,
             transport,
+            ...(behaviorDefinition ? { behaviorDefinition } : {}),
           },
           { signal: exec.signal },
         );
@@ -254,6 +276,7 @@ export function objectTools(deps: ToolDeps) {
             description: String(args.description ?? ''),
             packageName,
             transport,
+            ...(behaviorDefinition ? { behaviorDefinition } : {}),
           }, { signal: exec.signal });
         } catch (error) {
           // Minimal ADT profiles (e.g. impc-dev) may CREATE the object but

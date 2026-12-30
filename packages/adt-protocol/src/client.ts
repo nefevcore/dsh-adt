@@ -2373,7 +2373,12 @@ export class AdtClient {
       // `application/xml` Accept on typed collections — offer the body's
       // own media type (and the wildcard every gateway accepts).
       accept: contentType === 'application/xml' ? 'application/xml, */*' : `${contentType}, */*`,
-      stateful: true,
+      // F10 evidence (deloitte-kic S4C): a STATEFUL class create with
+      // class:category="behaviorPool" answers 200 but leaves the fresh class
+      // unreadable ("Resource <name>: wrong input data for processing" on
+      // every GET); the same body STATELESS creates a fully readable behavior
+      // pool class. Keep the verified stateful chain for normal creates.
+      stateful: request.behaviorDefinition ? false : true,
       timeoutMs: 120_000,
       signal: options.signal,
     });
@@ -3721,11 +3726,19 @@ function buildCreateObjectRequest(request: AdtCreateObjectRequest, language: str
   const root = CREATE_ROOT_ELEMENTS[cat];
   if (root) {
     const extras = root.extraAttrs ? ` ${root.extraAttrs.trim()}` : '';
+    // F10 (RAP behavior pool, docs/eclipse-adt-plugin-analysis.md): a CLAS
+    // create with a behaviorDefinition carries class:category="behaviorPool"
+    // and the rootEntityRef child (BDEF/BDO + lower-case BDEF URI).
+    const behaviorDefinition = cat === 'CLAS' ? request.behaviorDefinition : undefined;
+    const classCategory = behaviorDefinition ? ' class:category="behaviorPool"' : '';
+    const rootEntityRef = behaviorDefinition
+      ? `\n  <class:rootEntityRef adtcore:name="${escapeXml(behaviorDefinition)}" adtcore:type="BDEF/BDO" adtcore:uri="/sap/bc/adt/bo/behaviordefinitions/${escapeXml(behaviorDefinition.toLowerCase())}"/>`
+      : '';
     return `<?xml version="1.0" encoding="UTF-8"?>
 <${root.tag} xmlns:${root.ns}="${root.nsUri}" xmlns:adtcore="http://www.sap.com/adt/core"
        adtcore:description="${escapeXml(request.description)}" adtcore:language="${escapeXml(language)}" adtcore:name="${escapeXml(request.name)}"
-       adtcore:type="${escapeXml(createAdtType(cat))}" adtcore:masterLanguage="${escapeXml(language)}"${extras}>
-  <adtcore:packageRef adtcore:name="${escapeXml(request.packageName || '$TMP')}"/>
+       adtcore:type="${escapeXml(createAdtType(cat))}" adtcore:masterLanguage="${escapeXml(language)}"${extras}${classCategory}>
+  <adtcore:packageRef adtcore:name="${escapeXml(request.packageName || '$TMP')}"/>${rootEntityRef}
 ${props}
 </${root.tag}>`;
   }

@@ -215,6 +215,59 @@ test('createObject: surfaces the CORRNR reported in the create response (M7)', a
   assert.equal(explicit.transport, 'S4HK900009');
 });
 
+test('createObject: behaviorDefinition emits behaviorPool category + rootEntityRef (F10)', async () => {
+  const bodies: string[] = [];
+  const headers: Array<Record<string, string>> = [];
+  const fetchFn = async (url: string | URL, init?: RequestInit): Promise<Response> => {
+    const u = String(url);
+    if (u.includes('/core/discovery')) return new Response('', { status: 200, headers: { 'x-csrf-token': 'tok' } });
+    if (init?.body) bodies.push(String(init.body));
+    headers.push((init?.headers ?? {}) as Record<string, string>);
+    return xml(
+      '<adtcore:objectReference xmlns:adtcore="http://www.sap.com/adt/core" ' +
+        'adtcore:uri="/sap/bc/adt/oo/classes/zcl_f10_bp" adtcore:type="CLAS/OC" adtcore:name="ZCL_F10_BP" ' +
+        'adtcore:packageName="$TMP"/>',
+    );
+  };
+  const client = new AdtClient(destination, fetchFn as unknown as typeof fetch);
+  const result = await client.createObject({
+    destination: 'test',
+    type: 'CLAS/OC',
+    name: 'ZCL_F10_BP',
+    description: 'behavior pool',
+    packageName: '$TMP',
+    behaviorDefinition: 'Z162969_DEMO1',
+  });
+  assert.equal(result.success, true);
+  const body = bodies.find((b) => b.includes('abapClass')) ?? '';
+  assert.match(body, /class:category="behaviorPool"/);
+  assert.match(
+    body,
+    /<class:rootEntityRef adtcore:name="Z162969_DEMO1" adtcore:type="BDEF\/BDO" adtcore:uri="\/sap\/bc\/adt\/bo\/behaviordefinitions\/z162969_demo1"\/>/,
+  );
+  assert.match(body, /<adtcore:packageRef adtcore:name="\$TMP"\/>/);
+  // F10 evidence: the behaviorPool create must be STATELESS (a stateful
+  // create leaves the fresh pool class unreadable on kic).
+  assert.equal(headers.find((h) => h['Content-Type'] === 'application/vnd.sap.adt.oo.classes.v4+xml')?.['x-sap-adt-sessiontype'], undefined);
+
+  // Without behaviorDefinition the class root keeps no behaviorPool category
+  // (and keeps the verified stateful create chain).
+  bodies.length = 0;
+  headers.length = 0;
+  const toggled = await client.createObject({
+    destination: 'test',
+    type: 'CLAS/OC',
+    name: 'ZCL_PLAIN',
+    description: 'plain class',
+    packageName: '$TMP',
+  });
+  assert.equal(toggled.success, true);
+  const plainBody = bodies.find((b) => b.includes('abapClass')) ?? '';
+  assert.ok(!plainBody.includes('behaviorPool'));
+  assert.ok(!plainBody.includes('rootEntityRef'));
+  assert.equal(headers.find((h) => h['Content-Type'] === 'application/vnd.sap.adt.oo.classes.v4+xml')?.['x-sap-adt-sessiontype'], 'stateful');
+});
+
 test('request(): the timeout window covers the response BODY, not only the headers (M8)', async () => {
   // Headers arrive instantly; the body never settles. It must reject once
   // the (short) timeout elapses — not hang on undici's 300 s bodyTimeout.

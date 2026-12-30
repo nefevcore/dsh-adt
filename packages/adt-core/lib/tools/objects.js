@@ -50,6 +50,11 @@ export function objectTools(deps) {
                 description: 'Development package; use $TMP for local objects.',
             },
             transport: { type: 'string', description: 'Transport request number when the package requires one.' },
+            behaviorDefinition: {
+                type: 'string',
+                description: 'CLAS only (F10): create a RAP behavior-pool class bound to this BDEF — sets class:category="behaviorPool" and ' +
+                    'adds class:rootEntityRef (BDEF/BDO) to the create XML; the backend generates `CLASS … FOR BEHAVIOR OF <BDEF>`.',
+            },
             source: {
                 type: 'string',
                 description: 'Source types (PROG/CLAS/INTF/FUNC/DDLS/DCLS/DDLX/BDEF/SRVD): full source written via the locked PUT chain after the create. ' +
@@ -122,6 +127,19 @@ export function objectTools(deps) {
             entry.policy.assertEditAllowed(packageName, 'adt_create_object');
             const transport = optStr(args.transport);
             assertExplicitTransport(entry.policy, transport, 'adt_create_object');
+            // F10: behaviorDefinition = RAP behavior-pool class create; CLAS only.
+            const rawBdef = optStr(args.behaviorDefinition)?.trim();
+            let behaviorDefinition;
+            if (rawBdef !== undefined) {
+                if (String(args.type).toUpperCase() !== 'CLAS') {
+                    throw new Error('adt_create_object: `behaviorDefinition` is supported for type CLAS only');
+                }
+                const bdef = rawBdef.toUpperCase();
+                if (!/^[A-Z][A-Z0-9_]*$/.test(bdef)) {
+                    throw new Error(`adt_create_object: \`behaviorDefinition\` must be a BDEF name (e.g. ZMY_BDEF), got '${rawBdef}'`);
+                }
+                behaviorDefinition = bdef;
+            }
             // TABL one-step flow: fields given → create from generated DDIC 2.0 DDL
             // and activate in one call (see client.createTable).
             if (String(args.type).toUpperCase() === 'TABL' && Array.isArray(args.fields)) {
@@ -175,6 +193,7 @@ export function objectTools(deps) {
                     description: String(args.description ?? ''),
                     packageName,
                     transport,
+                    ...(behaviorDefinition ? { behaviorDefinition } : {}),
                 }, { signal: exec.signal });
                 if (!created.success || !created.uri) {
                     return {
@@ -218,6 +237,7 @@ export function objectTools(deps) {
                         description: String(args.description ?? ''),
                         packageName,
                         transport,
+                        ...(behaviorDefinition ? { behaviorDefinition } : {}),
                     }, { signal: exec.signal });
                 }
                 catch (error) {

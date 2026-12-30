@@ -220,3 +220,39 @@ test('adt_object_types packageValueHelp rejects unknown kinds (A28)', async () =
     /unknown packageValueHelp/,
   );
 });
+
+test('F10: adt_object_write CLAS behaviorDefinition creates a behavior-pool class', async () => {
+  const created = await by.get('adt_object_write')!.execute(
+    {
+      type: 'CLAS',
+      name: 'ZCL_F10_BP',
+      description: 'RAP behavior pool (F10)',
+      packageName: '$TMP',
+      behaviorDefinition: 'Z162969_DEMO1',
+    },
+    exec,
+  );
+  assert.equal(created.success, true);
+  assert.equal(created.type, 'CLAS');
+
+  const read = await by.get('adt_object_read')!.execute({ type: 'CLAS', name: 'ZCL_F10_BP' }, exec);
+  assert.match(String(read.source), /FOR BEHAVIOR OF z162969_demo1/i);
+
+  // behaviorDefinition is CLAS-only and must be a BDEF name.
+  await assert.rejects(
+    () =>
+      by.get('adt_object_write')!.execute(
+        { type: 'PROG', name: 'ZPROG_F10', description: 'x', packageName: '$TMP', behaviorDefinition: 'Z162969_DEMO1' },
+        exec,
+      ),
+    /supported for type CLAS only/,
+  );
+  await assert.rejects(
+    () =>
+      by.get('adt_object_write')!.execute(
+        { type: 'CLAS', name: 'ZCL_F10_BAD', description: 'x', packageName: '$TMP', behaviorDefinition: 'bad name!' },
+        exec,
+      ),
+    /must be a BDEF name/,
+  );
+});

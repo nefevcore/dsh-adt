@@ -1712,6 +1712,10 @@ async function hCreateObject({ res, req, state, url, path }: RequestCtx): Promis
     res.end(errorXml(`Object ${name} already exists`));
     return;
   }
+  // F10: behaviorPool class create carries class:category="behaviorPool" and
+  // a class:rootEntityRef child; reflect the generated skeleton in the mock.
+  const bdefMatch = /<class:rootEntityRef\b[^>]*adtcore:name="([^"]+)"/.exec(body);
+  const behaviorPool = category === 'CLAS' && /class:category="behaviorPool"/.test(body) && bdefMatch?.[1];
   const obj: MockObject = {
     uri: uriFor(type, name),
     type,
@@ -1722,7 +1726,9 @@ async function hCreateObject({ res, req, state, url, path }: RequestCtx): Promis
     masterLanguage: 'EN',
     changedAt: new Date().toISOString(),
     changedBy: 'DEMO',
-    source: initialSourceFor(type, name),
+    source: behaviorPool
+      ? `CLASS ${name.toLowerCase()} DEFINITION PUBLIC ABSTRACT FINAL FOR BEHAVIOR OF ${bdefMatch![1]!.toLowerCase()}.\nENDCLASS.\nCLASS ${name.toLowerCase()} IMPLEMENTATION.\nENDCLASS.\n`
+      : initialSourceFor(type, name),
   };
   // Transport assignment mirrors the real backend: an explicitly-passed
   // corrNr records the object into exactly that request; a transportable

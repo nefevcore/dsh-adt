@@ -575,6 +575,12 @@ export function fsOpsTools(deps: ToolDeps, tools: Map<string, RoutableTool>) {
         ...transportParam,
         override: { type: 'boolean', description: 'false (default): exists → error suggesting override; true: locked overwrite (server-hash checked).' },
         screen: { type: 'string', description: "part:'dynpro': classic Dynpro screen number (e.g. 0100)." },
+        behaviorDefinition: {
+          type: 'string',
+          description:
+            "CLAS only (F10): create a RAP behavior-pool class for this BDEF — class:category=\"behaviorPool\" + " +
+            'class:rootEntityRef (BDEF/BDO); the backend generates `CLASS … FOR BEHAVIOR OF <BDEF>` (no lhc_* generation).',
+        },
         bindingType: { type: 'string', description: "SRVB: binding kind — ODATA V2 or ODATA V4 (default none: required for SRVB)." },
         serviceDefinition: { type: 'string', description: 'SRVB: the active SRVD (service definition) name to bind.' },
         serviceVersion: { type: 'string', description: "SRVB: service version (default 0001)." },
