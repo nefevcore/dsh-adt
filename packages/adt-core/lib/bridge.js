@@ -1,0 +1,249 @@
+/**
+ * In-process ADT-over-RFC bridge (managed mode).
+ *
+ * Maps local HTTP requests onto the standard function module
+ * `SADT_REST_RFC_ENDPOINT` — the exact transport Eclipse ADT uses when only
+ * the SAProuter NI route (DIAG/RFC) reaches the system. One HTTP request
+ * becomes one RFC call: method/URI/version into `SADT_REST_REQUEST`,
+ * the response (status line / headers / body) back into an HTTP response.
+ *
+ * HTTP↔RFC mapping ported from the MIT-licensed Python reference
+ * `adt-rfc-bridge/adt_rfc_bridge.py` (SAProuter-only transport port of the
+ * ADT REST surface); the RFC layer is `open-rfc` (pure JS, zero native
+ * dependencies — see docs/rfc-bridge-destination-plan.md §9).
+ *
+ * Known transport limits (identical to the Python bridge, they are FM
+ * semantics, not implementation details): every call is an independent ADT
+ * session, so CSRF is synthesized and activation is a silent no-op — the
+ * capability gates live in registry.ts / transport.ts.
+ */
+import { randomBytes } from 'node:crypto';
+import { createServer } from 'node:http';
+const SKIP_RESPONSE_HEADERS = new Set(['content-length', 'transfer-encoding', 'connection', 'keep-alive']);
+/** Small non-crypto hash so passwords never sit in a cache key string. */
+function hashSecret(value) {
+    let hash = 5381;
+    for (let i = 0; i < value.length; i++)
+        hash = ((hash << 5) + hash + value.charCodeAt(i)) >>> 0;
+    return hash.toString(36);
+}
+/**
+ * Hosts the managed bridges: one loopback HTTP listener per bridge
+ * destination, each mapping requests onto `SADT_REST_RFC_ENDPOINT` over a
+ * lazily-opened RFC connection. No child processes — everything lives in the
+ * plugin process, so teardown is plain `stop()`/`dispose()`.
+ */
+export class BridgeManager {
+    slots = new Map();
+    logger;
+    clientFactory;
+    constructor(options = {}) {
+        this.logger = options.logger;
+        this.clientFactory = options.clientFactory ?? defaultRfcClientFactory;
+    }
+    /**
+     * Return the (reused) bridge handle for a destination, creating the
+     * listener when absent or when the connection identity changed. The RFC
+     * connection itself opens lazily on the first request.
+     */
+    async ensure(name, bridge, conn) {
+        if (bridge.saprouter) {
+            throw new Error(`[BRIDGE] saprouter routes are not yet supported by the managed bridge (open-rfc ${openRfcVersion}) — ` +
+                `point bridge.url at an already-running bridge (external mode) for "${name}", ` +
+                `or connect without the router (VPN)`);
+        }
+        if (this.clientFactory === defaultRfcClientFactory)
+            await preloadOpenRfc();
+        const options = {
+            port: bridge.port ?? 0,
+            idleTimeoutMinutes: bridge.idleTimeoutMinutes ?? 10,
+        };
+        const key = JSON.stringify({
+            a: conn.ashost,
+            s: conn.sysnr,
+            c: conn.client,
+            u: conn.user,
+            p: hashSecret(conn.passwd),
+            l: conn.lang,
+            o: options,
+        });
+        const existing = this.slots.get(name);
+        if (existing && existing.key === key)
+            return existing.handle;
+        if (existing)
+            await this.stop(name);
+        const handle = await this.startListener(name, conn, options, key);
+        return handle;
+    }
+    startListener(name, conn, options, key) {
+        return new Promise((resolve, reject) => {
+            const slot = {
+                handle: { name, url: '', port: 0 },
+                server: undefined,
+                conn,
+                options,
+                key,
+                chain: Promise.resolve(),
+                lastUsed: Date.now(),
+            };
+            const server = createServer((req, res) => {
+                this.handleRequest(slot, req, res).catch((error) => {
+                    this.logger?.('error', `bridge[${name}] request failed: ${error.message}`);
+                    if (!res.headersSent)
+                        res.writeHead(502, { 'content-type': 'text/plain' });
+                    res.end(`[BRIDGE] ${error.message}`);
+                });
+            });
+            slot.server = server;
+            server.on('error', (error) => {
+                this.logger?.('error', `bridge[${name}] listener error: ${error.message}`);
+                this.slots.delete(name);
+                reject(error);
+            });
+            server.listen(options.port, '127.0.0.1', () => {
+                const { port } = server.address();
+                slot.handle = { name, url: `http://127.0.0.1:${port}`, port };
+                this.slots.set(name, slot);
+                this.logger?.('info', `bridge[${name}] listening on 127.0.0.1:${port} -> RFC ${conn.ashost} sysnr ${conn.sysnr} client ${conn.client}`);
+                resolve(slot.handle);
+            });
+        });
+    }
+    /** One HTTP request → SADT_REST_RFC_ENDPOINT → one HTTP response. */
+    async handleRequest(slot, req, res) {
+        const body = await readBody(req);
+        // The FM rejects HTTP HEAD (400) — issue GET and drop the body for HEAD.
+        const isHead = req.method === 'HEAD';
+        const fmMethod = isHead ? 'GET' : req.method ?? 'GET';
+        const url = req.url ?? '/';
+        const headers = Object.entries(req.headers).flatMap(([name, value]) => Array.isArray(value) ? value.map((v) => [name, v]) : value !== undefined ? [[name, value]] : []);
+        // CSRF: the FM path has no HTTP session, so no real token exists. Answer
+        // a fetch request with a synthesized token — the FM is authenticated by
+        // the RFC logon and never validates it (same as the Python bridge).
+        const csrfFetch = headers.some(([name, value]) => name.toLowerCase() === 'x-csrf-token' && String(value).trim().toLowerCase() === 'fetch');
+        slot.chain = slot.chain.then(async () => {
+            const request = {
+                REQUEST_LINE: { METHOD: fmMethod, URI: url, VERSION: 'HTTP/1.1' },
+                HEADER_FIELDS: headers.map(([NAME, VALUE]) => ({ NAME: String(NAME), VALUE: String(VALUE) })),
+                MESSAGE_BODY: body,
+            };
+            const client = await this.clientOf(slot);
+            const result = (await client.call('SADT_REST_RFC_ENDPOINT', { REQUEST: request }));
+            slot.lastUsed = Date.now();
+            this.armIdleTimer(slot);
+            const r = result.RESPONSE ?? {};
+            const status = Number(r.STATUS_LINE?.STATUS_CODE) || 200;
+            const reason = r.STATUS_LINE?.REASON_PHRASE || '';
+            const outHeaders = (r.HEADER_FIELDS ?? []).filter((h) => !SKIP_RESPONSE_HEADERS.has(h.NAME.toLowerCase()));
+            if (isHead) {
+                res.writeHead(status, reason, outHeaders.map((h) => [h.NAME, h.VALUE]));
+                res.end();
+                return;
+            }
+            if (csrfFetch)
+                outHeaders.push({ NAME: 'x-csrf-token', VALUE: randomBytes(24).toString('base64') });
+            res.writeHead(status, reason, outHeaders.map((h) => [h.NAME, h.VALUE]));
+            const responseBody = r.MESSAGE_BODY;
+            res.end(responseBody === undefined ? undefined : Buffer.from(responseBody));
+        });
+        await slot.chain;
+    }
+    /** Lazily open (and on failure, drop) the RFC connection of a slot. */
+    async clientOf(slot) {
+        if (slot.client)
+            return slot.client;
+        const client = this.clientFactory({
+            ashost: slot.conn.ashost,
+            sysnr: slot.conn.sysnr,
+            client: slot.conn.client,
+            user: slot.conn.user,
+            passwd: slot.conn.passwd,
+            lang: slot.conn.lang,
+        }, slot.options);
+        await new Promise((resolve, reject) => {
+            client.open((error) => (error ? reject(error) : resolve()));
+        });
+        slot.client = client;
+        this.logger?.('info', `bridge[${slot.handle.name}] RFC connection opened (${slot.conn.ashost} client ${slot.conn.client})`);
+        return client;
+    }
+    armIdleTimer(slot) {
+        const minutes = slot.options.idleTimeoutMinutes;
+        if (!minutes)
+            return;
+        clearTimeout(slot.idleTimer);
+        slot.idleTimer = setTimeout(() => {
+            if (slot.client) {
+                this.logger?.('info', `bridge[${slot.handle.name}] idle ${minutes}min — closing RFC connection`);
+                void slot.client.close().catch(() => undefined);
+                slot.client = undefined;
+            }
+        }, minutes * 60_000);
+        slot.idleTimer.unref?.();
+    }
+    status(name) {
+        return this.slots.get(name)?.handle;
+    }
+    /** Stop one destination's listener and RFC connection. */
+    async stop(name) {
+        const slot = this.slots.get(name);
+        if (!slot)
+            return;
+        this.slots.delete(name);
+        clearTimeout(slot.idleTimer);
+        if (slot.client)
+            await slot.client.close().catch(() => undefined);
+        slot.client = undefined;
+        await new Promise((resolve) => slot.server.close(() => resolve()));
+        this.logger?.('info', `bridge[${name}] stopped`);
+    }
+    /** Stop everything whose name is NOT in `keep` (reload pruning). */
+    async prune(keep) {
+        await Promise.all([...this.slots.keys()].filter((name) => !keep.has(name)).map((name) => this.stop(name)));
+    }
+    async dispose() {
+        await Promise.all([...this.slots.keys()].map((name) => this.stop(name)));
+    }
+}
+function readBody(req) {
+    return new Promise((resolve, reject) => {
+        const chunks = [];
+        req.on('data', (chunk) => chunks.push(chunk));
+        req.on('end', () => resolve(Buffer.concat(chunks)));
+        req.on('error', reject);
+    });
+}
+/** Locked dependency version (see M0 spike: open-rfc 0.2.5). */
+export const openRfcVersion = '0.2.5';
+/**
+ * Default RFC layer: open-rfc Client with the live serializer policy a deep
+ * structure like SADT_REST_REQUEST requires (M0 spike evidence: without it
+ * open-rfc rejects the call with `live-decision-required`). NW 7.5x systems
+ * use classic-xRFC, as the pyrfc reference bridge proves.
+ */
+const defaultRfcClientFactory = (params) => {
+    if (!openRfcModule) {
+        throw new Error('[BRIDGE] open-rfc was not preloaded before creating a client (internal error)');
+    }
+    const mod = openRfcModule;
+    return new mod.Client(params, {
+        recursiveSerializerPolicy: {
+            profile: 'abap-7.50',
+            observation: { defaultSerializer: 'classic-xrfc', basxmlDisabledSerializer: 'classic-xrfc' },
+        },
+    });
+};
+let openRfcModule;
+/** Preload open-rfc (idempotent); throws a loadable, actionable error. */
+export async function preloadOpenRfc() {
+    if (openRfcModule)
+        return;
+    try {
+        openRfcModule = await import('open-rfc');
+    }
+    catch (error) {
+        throw new Error(`[BRIDGE] the open-rfc dependency could not be loaded — reinstall the plugin (npm install) ` +
+            `or check node_modules: ${error.message}`);
+    }
+}
+//# sourceMappingURL=bridge.js.map

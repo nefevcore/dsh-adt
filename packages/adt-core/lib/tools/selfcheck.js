@@ -44,6 +44,7 @@ const COVERED_TOOLS = new Set([
  */
 export const UNPROBED_TOOLS = [
     'adt_activate',
+    'adt_atc_exemption',
     'adt_atc_runs',
     'adt_check',
     'adt_cochange',
@@ -52,18 +53,22 @@ export const UNPROBED_TOOLS = [
     'adt_debug',
     'adt_execute',
     'adt_export_objects',
+    'adt_gateway_errors',
     'adt_list_destinations',
     'adt_list_gui_connections',
     'adt_local_check',
+    'adt_object_types',
     'adt_lock_info',
     'adt_object_delete',
     'adt_object_edit',
     'adt_object_write',
     'adt_permissions',
+    'adt_quickfix',
     'adt_release_gate',
     'adt_run_atc',
     'adt_run_unit_tests',
     'adt_selfcheck',
+    'adt_transport_diff',
     'adt_unlock_all',
     'adt_version_diff',
 ];
@@ -92,6 +97,7 @@ export function selfcheckTools(deps) {
     const { registry } = deps;
     const selfcheck = defineTool({
         name: 'adt_selfcheck',
+        access: 'read',
         description: 'Capability sweep of this destination (READ-ONLY — never writes, never executes code): runs every ' +
             'read-only capability against a probe object and reports a verdict per capability — answered / empty / ' +
             'absent (backend lacks the service) / refused (policy) / dead (returned nothing while an independent ' +
@@ -111,6 +117,15 @@ export function selfcheckTools(deps) {
                 additionalProperties: false,
                 properties: {
                     destination: { type: 'string', required: true },
+                    transport: {
+                        type: 'string',
+                        required: true,
+                        description: "'http' (direct ADT HTTP) or 'bridge' (ADT-over-RFC via SADT_REST_RFC_ENDPOINT).",
+                    },
+                    transportNote: {
+                        type: 'string',
+                        description: 'Transport capability caveats (bridge: activation is a silent no-op and is hard-blocked; debugger unavailable).',
+                    },
                     probeObject: { type: 'string', description: 'Object the probes ran against (empty when none was found).' },
                     checks: {
                         type: 'array',
@@ -145,7 +160,7 @@ export function selfcheckTools(deps) {
                 },
             },
             render: (_args, value) => {
-                const lines = [`Self-check on ${value.destination}${value.probeObject ? ` (probe: ${value.probeObject})` : ' (NO probe object found)'}`];
+                const lines = [`Self-check on ${value.destination} [${value.transport}]${value.probeObject ? ` (probe: ${value.probeObject})` : ' (NO probe object found)'}`];
                 for (const c of value.checks) {
                     lines.push(`- [${c.verdict}] ${c.tool} (${c.capability}) — ${c.detail}`);
                 }
@@ -308,6 +323,12 @@ export function selfcheckTools(deps) {
                 summary[r.verdict] += 1;
             return {
                 destination: entry.config.name,
+                transport: entry.transport,
+                transportNote: entry.transport === 'bridge'
+                    ? 'transport: bridge (ADT-over-RFC via SADT_REST_RFC_ENDPOINT) — activation is a structural no-op on this ' +
+                        'transport and is hard-blocked with [TRANSPORT] (objects stay saved-as-inactive; activate via an http ' +
+                        'destination); the debugger is unavailable; async unit-test runs are unverified (sync fallback expected)'
+                    : 'transport: http (direct ADT HTTP) — no transport caveats',
                 probeObject: probe ? `${probe.name} (${probe.type || '?'})` : '',
                 checks: rows,
                 summary,

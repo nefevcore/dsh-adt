@@ -1,6 +1,6 @@
 {
   "name": "@nefevcore/abap-adt-dsh-plugin",
-  "version": "0.12.2",
+  "version": "0.13.0",
   "description": "DeepSeek Harness host adapter for @nefevcore/abap-adt-core: agent-native access to SAP ABAP systems via the ADT REST protocol — search, edit, activate, unit tests, ATC, transports, packages, plus agent-scale batch/export features.",
   "type": "module",
   "main": "./lib/index.js",
@@ -9,31 +9,38 @@
     ".": {
       "types": "./lib/index.d.ts",
       "default": "./lib/index.js"
-    }
+    },
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg",
+    "./package.json": "./package.json"
   },
+  "icon": "./icon.svg",
   "files": [
     "lib",
-    "preset"
+    "preset",
+    "locale/*.json",
+    "icon.svg"
   ],
   "scripts": {
     "build": "tsc -p .",
     "prepack": "node ../../scripts/copy-preset.mjs"
   },
   "dependencies": {
-    "@deepseek-ai/cosmokit": "^1.8.5",
+    "@deepseek-ai/cosmokit": "^1.8.6",
     "@nefevcore/abap-adt-core": "workspace:*",
     "@nefevcore/abap-adt-mock": "workspace:*",
     "@nefevcore/abap-adt-protocol": "workspace:*"
   },
   "peerDependencies": {
-    "@deepseek-ai/cordis": "^4.0.4"
+    "@deepseek-ai/cordis": "^4.0.5"
   },
   "devDependencies": {
-    "@deepseek-ai/dsh-tools": "^0.2.0-rc.2",
+    "@deepseek-ai/dsh-tools": "^0.2.1-rc.2",
     "yaml": "^2.9.0"
   },
   "engines": {
-    "node": ">=20"
+    "node": ">=20",
+    "dsh": "^0.2.2-rc.1"
   },
   "license": "MIT",
   "keywords": [

@@ -12,6 +12,7 @@ export function atcRunTools(deps) {
     return [
         defineTool({
             name: 'adt_atc_runs',
+            access: 'read',
             description: 'Inspect ATC (ABAP Test Cockpit) runs STORED on the system. WITHOUT `displayId`: list existing runs — each shows ' +
                 'its display id, creator, timestamp, state and P1–P4 finding aggregates. Backend support varies: many systems ' +
                 'require a filter (the logged-on user is sent by default), but subset implementations accept a PARAMETERLESS ' +

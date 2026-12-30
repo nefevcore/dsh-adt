@@ -31,10 +31,12 @@ jobs:
 
       - uses: pnpm/action-setup@v4 # 版本取自根 package.json 的 packageManager
 
+      # 注意：trusted publishing（OIDC）下【不能】设 registry-url——setup-node 会写
+      # .npmrc 的 _authToken 引用（NODE_AUTH_TOKEN 未设 = 空 token），npm 走 legacy
+      # 认证路径 → E401（与 AgentChat publish.yml 同一教训）。
       - uses: actions/setup-node@v4
         with:
-          node-version: 24 # 自带 npm ≥ 11.5（trusted publishing 最低要求）
-          registry-url: https://registry.npmjs.org
+          node-version: 24
           cache: pnpm
 
       - name: 安装依赖
@@ -50,6 +52,13 @@ jobs:
             (cd "packages/$p" && pnpm pack --pack-destination ../../dist-tarballs)
           done
 
+      # npm ≥ 11.5 才支持 trusted publishing（OIDC）。node 自带 npm 版本随小版本波动
+      #（24.21 自带 10.9.9 → E401）——显式升级钉死。
+      - name: 升级 npm ≥ 11.5（OIDC trusted publishing 最低要求）
+        run: |
+          npm install -g npm@11
+          hash -r
+          npm --version
       - name: 发布（依赖顺序：protocol → mock → core → dsh-plugin；OIDC 免 token/2FA）
         run: |
           # file: 前缀必需：npm 11 对裸相对路径 .tgz 会按 git 依赖解析

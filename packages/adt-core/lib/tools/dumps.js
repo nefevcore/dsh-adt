@@ -26,6 +26,7 @@ export function dumpTools(deps) {
     return [
         defineTool({
             name: 'adt_dumps',
+            access: 'read',
             description: 'List ABAP runtime dumps (short dumps, ST22) from the target system, or read one in full. ' +
                 'WITHOUT `dumpId`: the filtered feed — filter by user, time range (from/to, YYYYMMDD or YYYYMMDDHHMMSS) ' +
                 'and page with top/skip. Use after a program/class/unit run failed with a runtime error to find the exact dump. ' +

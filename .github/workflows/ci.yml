@@ -1,0 +1,66 @@
+# push / pull request 的持续集成：装依赖 → 构建 → 全量测试。
+#
+# publish.yml 只在 v* 标签（或手动触发）时运行，一次普通提交之前没有任何东西替你
+# 跑测试；本工作流补上这一环。测试是离线的：内置 mock ADT 服务器，不需要 SAP 系统。
+#
+# 测试直接执行 .ts 文件（node --test + 类型剥离），所以用 Node 24（与 publish.yml 一致）。
+# 末尾有一个固定名字的汇总 job（ci）：矩阵 job 的名字随矩阵变，分支保护只认它。
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: test (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    steps:
+      # Windows runner 的 git 默认 autocrlf=true，会把仓库文件检出成 CRLF；仓库内以 LF
+      # 为准（没有 .gitattributes），关掉它让两个平台的检出一致。
+      - name: Windows 上按 LF 检出
+        if: runner.os == 'Windows'
+        shell: bash
+        run: git config --global core.autocrlf false
+
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4 # 版本取自根 package.json 的 packageManager
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+
+      - name: 安装依赖
+        run: pnpm install --frozen-lockfile
+
+      # pnpm test = pnpm build + node --test：类型错误会让构建失败，所以不单独跑 typecheck。
+      - name: 构建并运行全量测试
+        run: pnpm test
+
+  ci:
+    name: ci
+    needs: test
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - name: 任一 test job 失败即失败
+        run: |
+          if [ "${{ needs.test.result }}" != "success" ]; then
+            echo "test result: ${{ needs.test.result }}"
+            exit 1
+          fi

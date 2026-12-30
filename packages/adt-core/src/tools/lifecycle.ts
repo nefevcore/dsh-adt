@@ -4,6 +4,7 @@ import { sessionCwd,
   OBJECTS_PARAM,
   assertExplicitTransport,
   assertObjectEditable,
+  assertTransportCanActivate,
   destinationOf,
   requireObjectList,
   trimmedArgStr,
@@ -91,6 +92,7 @@ export function lifecycleTools(deps: ToolDeps) {
 
   const activate = defineTool({
     name: 'adt_activate',
+      access: 'write',
     description:
       'Activate ABAP development objects (CLAS, INTF, PROG + includes, FUGR, DDLS, TABL, …) on the system. Returns per-object status; syntax errors block activation. ' +
       'IMPORTANT: activate ALL related objects in ONE call — `objects` accepts a list. Most backends do NOT cascade ' +
@@ -110,6 +112,9 @@ export function lifecycleTools(deps: ToolDeps) {
     execute: async (args, exec) => {
       const entry = await registry.require(destinationOf(args), sessionCwd(exec));
       const checkOnly = args.checkOnly === true;
+      // Transport gate (plan §4.6): a real activation on the RFC bridge
+      // would answer 200 while being a silent no-op — fail loudly instead.
+      if (!checkOnly) assertTransportCanActivate(entry);
       const inputs = requireObjectList(args, 'adt_activate') as Array<{
         objectUri?: string;
         name: string;

@@ -15,6 +15,7 @@ export function lockTools(deps) {
     const { registry, ledger } = deps;
     const lockInfo = defineTool({
         name: 'adt_lock_info',
+        access: 'read',
         description: 'Read an object\'s lock state: whether it is locked for editing and by whom. ' +
             'Check before adt_write_object to avoid edit conflicts. Read-only (never acquires a lock). ' +
             'Some backends do not expose lock state in metadata — the tool reports locked=null with a note then, meaning ' +
@@ -59,6 +60,7 @@ export function lockTools(deps) {
     });
     const unlockAll = defineTool({
         name: 'adt_unlock_all',
+        access: 'write',
         description: 'Release residual ABAP edit locks held by this user. ADT locks can survive a crashed or interrupted tool ' +
             'call, blocking later edits with HTTP 403 EU510 until removed in SM12. Replays the plugin\'s persistent lock ' +
             'ledger (every lock this plugin acquired, across sessions) plus any explicit `objects`, unlocking with the ' +

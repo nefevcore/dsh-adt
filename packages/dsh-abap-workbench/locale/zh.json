@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "ABAP 工作台",
+    "description": "面向 ABAP 会话的 VSCode 式虚拟工作区：浏览 SAP 系统代码，并查看 adt_* 工具编辑产生的 diff。"
+  }
+}

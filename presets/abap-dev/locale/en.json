@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "ABAP Development",
+    "description": "The full coding agent plus the adt_* ABAP toolset for live SAP development over ADT: search, read, edit, activate, test, ATC, transports, and debugging."
+  }
+}

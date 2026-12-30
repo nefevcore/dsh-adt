@@ -33,6 +33,7 @@ export function cochangeTools(deps: ToolDeps) {
   return [
     defineTool({
       name: 'adt_cochange',
+      access: 'read',
       description:
         'Find what usually changes together with the given ABAP objects (transport co-occurrence, a slice of ' +
         'change-impact analysis): reads each object\'s version history for the transport requests it was saved ' +

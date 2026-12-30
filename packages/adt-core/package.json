@@ -1,6 +1,6 @@
 {
   "name": "@nefevcore/abap-adt-core",
-  "version": "0.12.2",
+  "version": "0.13.0",
   "description": "Host-neutral agent tool core for SAP ABAP ADT: the complete adt_* tool family (search → read → edit → activate → unit test → ATC → transport → execute → debug), destination registry, two-sided governance policy, OCC snapshots and config layering — consumed by host adapters such as @nefevcore/abap-adt-dsh-plugin (DeepSeek Harness) and AgentChat's ac-sap-adt row.",
   "type": "module",
   "main": "./lib/index.js",
@@ -18,11 +18,12 @@
     "build": "tsc -p ."
   },
   "dependencies": {
-    "@deepseek-ai/cosmokit": "^1.8.5",
-    "@deepseek-ai/schemastery": "^3.18.4",
+    "@deepseek-ai/cosmokit": "^1.8.6",
+    "@deepseek-ai/schemastery": "^3.18.5",
     "@nefevcore/abap-adt-mock": "workspace:*",
     "@nefevcore/abap-adt-protocol": "workspace:*",
     "@abaplint/core": "^2.120.23",
+    "open-rfc": "^0.2.5",
     "yaml": "^2.9.0"
   },
   "engines": {

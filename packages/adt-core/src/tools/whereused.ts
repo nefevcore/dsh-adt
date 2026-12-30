@@ -12,6 +12,7 @@ export function whereUsedTools(deps: ToolDeps) {
   return [
     defineTool({
       name: 'adt_where_used',
+      access: 'read',
       description:
         'Find where an ABAP object is used (where-used list / impact analysis, SE80/ADT Where-Used-In): ' +
         'find objects that reference or depend on the given object — classes (CLAS), interfaces (INTF), ' +

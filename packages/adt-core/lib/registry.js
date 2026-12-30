@@ -1,6 +1,7 @@
 import { AdtClient } from '@nefevcore/abap-adt-protocol';
 import { createMockAdtServer } from '@nefevcore/abap-adt-mock';
-import { resolvePassword } from './config.js';
+import { resolvePassword, resolveTransport, validateDestinationTransport } from './config.js';
+import { BridgeManager } from './bridge.js';
 import { AdtPolicy, POLICY_KEYS } from './policy.js';
 import { workspaceConfigDirOf } from './hostprofile.js';
 import { WorkspaceConfigStore, upsertDestination } from './workspace.js';
@@ -14,10 +15,11 @@ function hashSecret(value) {
 /** Cap for cached workspace-layer clients (per-config-key AdtClient reuse). */
 const CLIENT_CACHE_CAP = 64;
 /** Stable cache key over everything that shapes a built destination entry. */
-function clientCacheKey(dest, inputs, password) {
+function clientCacheKey(dest, inputs, password, resolvedUrl) {
     return JSON.stringify({
         n: dest.name,
-        u: dest.url,
+        u: resolvedUrl ?? dest.url,
+        b: dest.bridge,
         d: dest.description,
         c: dest.client,
         l: dest.language,
@@ -57,11 +59,14 @@ export class AdtRegistry {
     clientCache = new Map();
     /** Host profile this registry was created with (storage authority). */
     hostProfile;
-    constructor(policy, credentialResolver, hostProfile) {
+    /** Managed in-process bridges (open-rfc), one listener per destination. */
+    bridges;
+    constructor(policy, credentialResolver, hostProfile, options = {}) {
         this.credentialResolver = credentialResolver;
         this.policy = policy;
         this.hostProfile = hostProfile;
         this.workspace = new WorkspaceConfigStore(hostProfile);
+        this.bridges = options.bridgeManager ?? new BridgeManager({ logger: options.bridgeLogger });
     }
     /**
      * The workspace config directory destinations are stored in on this host
@@ -73,7 +78,7 @@ export class AdtRegistry {
     }
     /** Accepts the fully-resolved config from `resolveEffectiveConfig`. */
     static async create(config, options = {}) {
-        const registry = new AdtRegistry(AdtPolicy.resolve(config), options.credentialResolver, options.hostProfile);
+        const registry = new AdtRegistry(AdtPolicy.resolve(config), options.credentialResolver, options.hostProfile, options);
         await registry.reload(config);
         return registry;
     }
@@ -123,6 +128,9 @@ export class AdtRegistry {
         for (const dest of config.destinations) {
             await this.add(dest);
         }
+        // Stop managed bridges of destinations that disappeared from the config
+        // (workspace-layer bridges keep their listeners — they resolve per view).
+        await this.bridges.prune(new Set([...config.destinations.map((d) => d.name), 'demo']));
         if (config.defaultDestination) {
             this.defaultName = config.defaultDestination;
         }
@@ -170,6 +178,8 @@ export class AdtRegistry {
                 auth: { type: 'basic', username, password },
             },
             mock: true,
+            transport: 'http',
+            capabilities: { activate: true, debugger: true, asyncRuns: true },
             client: new AdtClient({
                 name: 'demo',
                 url: `http://127.0.0.1:${actualPort}`,
@@ -195,8 +205,36 @@ export class AdtRegistry {
      * config is unchanged.
      */
     async buildEntry(dest, policyInputs, useCache) {
+        validateDestinationTransport(dest);
         const password = await resolvePassword(dest, this.credentialResolver);
-        const cacheKey = useCache ? clientCacheKey(dest, policyInputs, password) : undefined;
+        // Transport resolution (plan §4.1 — the only place URLs are decided):
+        //   http    → dest.url
+        //   external→ bridge.url (an already-running bridge)
+        //   managed → the in-process bridge listener (loopback, random port)
+        const transportInfo = resolveTransport(dest);
+        let resolvedUrl;
+        let transport;
+        if (transportInfo.kind === 'managed') {
+            const bridge = dest.bridge;
+            const handle = await this.bridges.ensure(dest.name, bridge, {
+                ashost: bridge.ashost,
+                sysnr: bridge.sysnr || '00',
+                client: dest.client || '000',
+                user: dest.username ?? '',
+                passwd: password,
+                lang: dest.language || 'EN',
+            });
+            resolvedUrl = handle.url;
+            transport = 'bridge';
+        }
+        else {
+            resolvedUrl = transportInfo.url;
+            transport = transportInfo.kind === 'http' ? 'http' : 'bridge';
+        }
+        if (!resolvedUrl) {
+            throw new Error(`[abap-adt] destination "${dest.name}" resolved to no URL (config error)`);
+        }
+        const cacheKey = useCache ? clientCacheKey(dest, policyInputs, password, resolvedUrl) : undefined;
         if (cacheKey !== undefined) {
             const cached = this.clientCache.get(cacheKey);
             if (cached)
@@ -204,7 +242,7 @@ export class AdtRegistry {
         }
         const adtDest = {
             name: dest.name,
-            url: dest.url,
+            url: resolvedUrl,
             client: dest.client || '000',
             language: dest.language || 'EN',
             strictSSL: dest.strictSSL,
@@ -217,6 +255,10 @@ export class AdtRegistry {
             config: adtDest,
             description: dest.description,
             mock: false,
+            transport,
+            capabilities: transport === 'bridge'
+                ? { activate: false, debugger: false, asyncRuns: 'unknown' }
+                : { activate: true, debugger: true, asyncRuns: true },
             client: new AdtClient(adtDest),
             // Global defaults overlaid with the destination's own policy block and
             // its environment profile (qa/prd tighten; see policy.ts).
@@ -304,6 +346,8 @@ export class AdtRegistry {
                 name,
                 description: entry.description,
                 mock: entry.mock,
+                transport: entry.transport,
+                activate: entry.capabilities.activate,
                 ok: status.ok,
                 detail: status.detail ?? '',
             });
@@ -361,6 +405,7 @@ export class AdtRegistry {
             await this.mockServer.close().catch(() => undefined);
             this.mockServer = undefined;
         }
+        await this.bridges.dispose();
         this.destinations.clear();
         this.clientCache.clear();
         this.workspace.clear();

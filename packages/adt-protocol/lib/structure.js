@@ -276,7 +276,24 @@ function patchElementText(xml, parentLocal, localName, value) {
     const inner = xml.slice(scope.start, scope.end);
     const needle = escapeRegExp(localName);
     const elRe = new RegExp(`<((?:[\\w.-]+):)?${needle}\\b[^>]*>([\\s\\S]*?)</(?:[\\w.-]+:)?${needle}\\s*>`);
+    // SELF-CLOSING form (`<dtel:typeName/>`): real backends emit EMPTY DDIC
+    // fields this way. Matching only the paired form used to fall through to
+    // the "insert a new element" branch — which placed an UNPREFIXED
+    // <typeName> OUTSIDE the typed block (the DTEL lives in a <blue:wbobj>
+    // wrapper), so the backend discarded the whole payload and typeKind/name/
+    // labels silently stayed empty (deloitte-kic S4C, 2026-10-30: a data
+    // element created as a placeholder could never be given a domain).
+    const selfRe = new RegExp(`<((?:[\\w.-]+):)?${needle}\\b([^>]*?)/>`);
+    const selfClosing = selfRe.exec(inner);
     const existing = elRe.exec(inner);
+    if (selfClosing && (!existing || selfClosing.index < existing.index)) {
+        const prefix = selfClosing[1] || '';
+        const attrs = (selfClosing[2] ?? '').replace(/\s+$/, '');
+        const patched = inner.slice(0, selfClosing.index) +
+            `<${prefix}${localName}${attrs}>${escape(value)}</${prefix}${localName}>` +
+            inner.slice(selfClosing.index + selfClosing[0].length);
+        return xml.slice(0, scope.start) + patched + xml.slice(scope.end);
+    }
     if (existing) {
         // Group 1 captures the prefix INCLUDING its colon ("dtel:") — do not
         // append another (that produced <doma::length>, silently corrupting the
@@ -358,11 +375,26 @@ export function patchStructureXml(xml, kind, changes) {
     }
     if (kind === 'DOMA') {
         for (const [key, raw] of Object.entries(changes.properties ?? {})) {
-            const value = String(raw);
+            let value = String(raw);
             if (key === 'valueTable') {
                 // Reference element carries the name as an attribute.
                 out = out.replace(/(<(?:[\w.-]+:)?valueTableRef\b[^>]*?)(?:[\w.-]+:)?name\s*=\s*"[^"]*"/, `$1adtcore:name="${escape(value)}"`);
                 continue;
+            }
+            if (key === 'length' || key === 'decimals') {
+                // The ADT domain editor sends these ZERO-PADDED to 6 digits; an
+                // unpadded "2" is stored as 000000 by the backend (deloitte-kic
+                // S4C verified — the fixed-value check then fails with "length 0").
+                value = value.padStart(6, '0');
+            }
+            if (key === 'length') {
+                // Keep the OUTPUT length in sync with the technical length, exactly
+                // like the DDIC editor: a domain activated with outputInformation
+                // still at 000000 reports output length 0, and every data element on
+                // top of it then fails activation with
+                // "Long key word …: length 15 > maximum length 0"
+                // (deloitte-kic S4C verified, 2026-10-30).
+                out = patchElementText(out, 'outputInformation', 'length', value);
             }
             const parent = key === 'conversionExit' || key === 'signExists' || key === 'lowercase' || key === 'outputStyle'
                 ? 'outputInformation'
@@ -381,16 +413,22 @@ export function patchStructureXml(xml, kind, changes) {
         return out;
     }
     if (kind === 'DTEL') {
+        // S/4 wraps the typed fields in a <dtel:dataElement> child of a
+        // <blue:wbobj> carrier (release shape verified on deloitte-kic). Patch
+        // INSIDE that block — a property/label inserted at the wrapper level is
+        // ignored by the backend. When the typed element IS the root (older
+        // shape) elementRange resolves to the root and scoping still holds.
+        const scopeParent = elementRange(out, 'dataElement') ? 'dataElement' : null;
         for (const [key, raw] of Object.entries(changes.properties ?? {})) {
             let value = String(raw);
             if (key === 'dataTypeLength' || key === 'dataTypeDecimals') {
                 // The ADT editor pads these to 6 digits.
                 value = value.padStart(6, '0');
             }
-            out = patchElementText(out, null, key, value);
+            out = patchElementText(out, scopeParent, key, value);
         }
         for (const [key, value] of Object.entries(changes.labels ?? {})) {
-            out = patchLabel(out, key, value);
+            out = patchLabel(out, key, value, scopeParent);
         }
         return out;
     }
@@ -412,10 +450,10 @@ export function patchStructureXml(xml, kind, changes) {
 /** Patch one DTEL label. Understands BOTH wire shapes (see parseStructure):
  *  named elements (<dtel:shortFieldLabel>…, S/4 sandbox) and typed elements
  *  (<dtel:label type="…">…). The named form wins when present. */
-function patchLabel(xml, type, value) {
+function patchLabel(xml, type, value, parentLocal = null) {
     const namedLocal = DTEL_LABEL_ELEMENTS[type];
     if (namedLocal && elementRange(xml, namedLocal)) {
-        return patchElementText(xml, null, namedLocal, value);
+        return patchElementText(xml, parentLocal, namedLocal, value);
     }
     // 1) The label exists → replace its text, preserving prefix and attributes.
     //    The type is regex-escaped before entering the RegExp source (audit M4).

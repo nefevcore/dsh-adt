@@ -7,21 +7,22 @@
 ## 方式 1：npm + 创造模式提示词（最简单，推荐）
 
 **只需发一段提示词**——下载、落盘、路径改写、安装、验证全部由对方的 Agent
-（cordis/创造模式预设的会话）从 npm 自动完成（前提：0.12.2 四包已发布、对方机器有
-node/npm）：
+（cordis/创造模式预设的会话）从 npm 自动完成（前提：0.13.0 四包已发布、对方机器有
+node/npm、DSH ≥ 0.2.2-rc.1）：
 
 > 把 [`presets/abap-dev/INSTALL-PROMPT.md`](presets/abap-dev/INSTALL-PROMPT.md)
 > 的内容发给同事。同事在 DSH 桌面应用用 **cordis（创造模式）预设**新建会话，
 > 整段粘贴即可。Agent 会自动：`npm install` 插件包到 `~/.dsh/abap-adt-preset/`
-> → 复制包内自带的 `preset/cordis.patch.yml` → 按本机路径改写 `abap-adt` 行的
-> 绝对 file URL（**预设行的解析锚点在 dsh 安装内，相对路径无法使用**——提示词里
-> 已写明）→ `install_bundle` → 验证行状态与 demo mock → 提示重启选预设。
+> → 复制包内自带的完整 `preset/`（`package.json` + patch + `locale/` + `icon.svg`）
+> → 按本机路径改写 `abap-adt` 行的绝对 file URL（**预设行的解析锚点在 dsh 安装内，
+> 相对路径无法使用**——提示词里已写明）→ `install_bundle` → 用 `list_bundles` /
+> `list_plugins` 验证行状态与 demo mock → 按 `application` 结果提示重启选预设。
 > 以后更新：同事重跑一次 `npm install ... @latest` + 重启即可。
 
 **离线兜底**（对方没有 npm/网络受限时）：`pnpm bundle && pnpm build` 后把
-`dist/share-abap-adt/`（自包含 mjs + 预设两文件）打包发送，对方 Agent 按提示词
-同样的步骤执行，只是第 1-4 步换成"复制本文件夹三个文件到
-`~/.dsh/abap-adt-preset/`"、file URL 指向其中的 mjs。
+`dist/share-abap-adt/`（自包含 mjs + 完整预设目录）打包发送，对方 Agent 按提示词
+同样的步骤执行，只是第 1-4 步换成"把预设目录（`package.json`、`cordis.patch.yml`、
+`icon.svg`、`locale/`）复制到 `~/.dsh/abap-adt-preset/`"、file URL 指向其中的 mjs。
 
 > 多 profile 提示：安装只进当前宿主的 profile；同事若同时用 `dsh web`，在 web 宿主
 > 的会话里再贴一次同一提示词即可（提示词里已注明）。
@@ -92,15 +93,19 @@ CI 发布的唯一前提是 tag 推上 GitHub；直连超时 / SSL reset 时：
 
 > 前提（各包一次性配置）：npmjs.com 包页面 → Settings → **Trusted Publishing** 添加 `nefevcore / dsh-adt / publish.yml`（environment 留空）——只在包已存在时可配，所以**任何新包的第一次发布必须手动一次**（v0.1.0 首发即此情形）。
 
-**接收方安装（无需克隆、无需构建；DSH ≥ 0.2.0）**：把
-[`presets/abap-dev/`](presets/abap-dev/) 复制到任意目录，`cordis.patch.yml` 里
-`abap-adt` 行的 `name` 改为 `'@nefevcore/abap-adt-dsh-plugin'`（⚠️ 预设行的解析
-锚点在 dsh 安装内的 agent-preset registry——裸包名只有在解析可达时才可行；不通时
-退回方式 1 的绝对 file URL 指向本地文件），然后让代理执行
+**接收方安装（无需克隆、无需构建；DSH ≥ 0.2.2-rc.1）**：把
+[`presets/abap-dev/`](presets/abap-dev/) 复制到任意目录（连同 `package.json`、
+`icon.svg`、`locale/`——0.2.1 起的 Plugins 页从这里读取标题/描述/图标），
+`cordis.patch.yml` 里 `abap-adt` 行的 `name` 改为 `'@nefevcore/abap-adt-dsh-plugin'`
+（⚠️ 预设行的解析锚点在 dsh 安装内的 agent-preset registry——裸包名只有在解析
+可达时才可行；不通时退回方式 1 的绝对 file URL 指向本地文件），然后让代理执行
 `plugin_manager { action: "install_bundle", target: "<该目录>" }`（或 Web UI 的
 Plugins 面板从目录安装）。
 
-重启 DSH 后新建会话、在预设 chip 选「ABAP Development」即可用（demo 目的地）。
+安装结果读 `application`：`applied` 即生效；`restart-required`（替换已加载的包代码）
+需**完全退出 DSH 后重启**；`incompatible-version` 表示 DSH 版本不满足
+`engines.dsh: ^0.2.2-rc.1`，应升级 DSH 而不是授版本豁免。重启后新建会话、在预设
+chip 选「ABAP Development」即可用（demo 目的地）。
 要接真实系统/设权限：按 [`presets/abap-dev/destinations.example`](presets/abap-dev/destinations.example)
 在工作区写 `.dsh-abap-adt/destinations.yaml`，或在 DSH Settings 的 Plugins 页填
 `abap-adt` 表单（都保存即热生效）。
@@ -138,7 +143,7 @@ gh repo edit nefevcore/dsh-adt --add-topic \
 改代码后（走方式 3 发 npm 的完整流程见上方「发版流程」）：
 ```bash
 pnpm build            # 编译
-pnpm test             # 全量测试（随版本增长，当前 362 项）
+pnpm test             # 全量测试（随版本增长，当前 370 项）
 pnpm bundle           # 重新生成单文件（方式 1 分发时）
 ```
 **接收方加载的是文件 URL → 必须重启 DSH 才会加载新代码**（Node ESM 缓存钉住旧模块，HMR 只重跑配置）。

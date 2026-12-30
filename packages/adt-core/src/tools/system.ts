@@ -8,6 +8,7 @@ export function systemTools(deps: ToolDeps) {
   return [
     defineTool({
       name: 'adt_list_destinations',
+      access: 'read',
       description:
         'List the configured ABAP ADT destinations and their connectivity status. ' +
         'Use this first to discover which SAP systems are available and reachable. ' +
@@ -34,6 +35,16 @@ export function systemTools(deps: ToolDeps) {
                     description: 'Free-text connection description from the config — what this system is for.',
                   },
                   mock: { type: 'boolean', required: true },
+                  transport: {
+                    type: 'string',
+                    required: true,
+                    description: "'http' = direct ADT HTTP (ICM); 'bridge' = ADT-over-RFC (SAProuter-only systems).",
+                  },
+                  activate: {
+                    type: 'boolean',
+                    required: true,
+                    description: 'Whether activation is possible on this transport (bridge: false — saved as inactive; activate via an http destination).',
+                  },
                   ok: { type: 'boolean', required: true },
                   detail: { type: 'string', required: true },
                 },
@@ -47,6 +58,7 @@ export function systemTools(deps: ToolDeps) {
               .map(
                 (d) =>
                   `- ${d.name}${d.mock ? ' (mock)' : ''}: ${d.ok ? 'reachable' : 'UNREACHABLE'} — ${d.detail}` +
+                  (d.transport === 'bridge' ? ' [transport: bridge — no activate/debugger]' : '') +
                   (d.description ? `\n    ${d.description}` : ''),
               )
               .join('\n'),
@@ -61,6 +73,7 @@ export function systemTools(deps: ToolDeps) {
 
     defineTool({
       name: 'adt_system_info',
+      access: 'read',
       description:
         'Read system information of an ADT destination: SAP system id, release, ABAP Cloud status, feature flags and advertised services.',
       parameters: {
@@ -113,6 +126,7 @@ export function systemTools(deps: ToolDeps) {
 
     defineTool({
       name: 'adt_ping',
+      access: 'read',
       description: 'Probe an ADT destination: verifies reachability and authentication (uses the discovery service).',
       parameters: {
         ...DESTINATION_PARAM,

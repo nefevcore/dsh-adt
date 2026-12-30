@@ -167,32 +167,76 @@ export async function resolveObjects(client, inputs, signal, options = {}) {
     }
     return refs;
 }
+/** How often the package lookup retries the (flaky) repository search. */
+const PACKAGE_RESOLVE_ATTEMPTS = 3;
+function pause(ms) {
+    return new Promise((resolve) => setTimeout(resolve, ms));
+}
 /**
  * Best-effort package lookup for an existing object, used by the permission
  * policy before write/delete/activate. Order matters for security:
  *   1. an exact-name search hit carrying `packageName` (backend FACT) wins;
- *   2. the caller's `hint` is only a fallback for when the backend exposes
+ *   2. the object's own metadata (`<adtcore:packageRef>`) — still a backend
+ *      FACT, just from a different service, so it is used when the search
+ *      route is unavailable or silent;
+ *   3. the caller's `hint` is only a fallback for when the backend exposes
  *      nothing — never an override, or a policy-constrained agent could
  *      whitelist any object by claiming a friendly package (audit H1);
- *   3. `undefined` when neither is available — callers must fail closed
+ *   4. `undefined` when none is available — callers must fail closed
  *      (deny) in that case.
  * A FUZZY hit's package is deliberately not used: it describes a different
  * object and would misattribute the policy check.
  */
 export async function resolvePackageName(client, ref, hint, signal) {
-    try {
-        const hits = await client.searchObjects(ref.name, { maxResults: 10, signal });
-        const exact = hits.find((h) => h.objectName.toUpperCase() === ref.name.toUpperCase());
-        if (exact?.packageName && exact.packageName.trim().length > 0) {
-            return exact.packageName.toUpperCase();
+    // 1) an exact-name search hit carrying `packageName` (backend FACT) wins.
+    //    The repository search is the flakiest ADT service on a loaded system
+    //    (503 / gateway HTML pages) and a single failure used to turn into a
+    //    hard [POLICY] "cannot determine the package" denial — retry first.
+    for (let attempt = 0; attempt < PACKAGE_RESOLVE_ATTEMPTS; attempt++) {
+        try {
+            const hits = await client.searchObjects(ref.name, { maxResults: 10, signal });
+            const exact = hits.find((h) => h.objectName.toUpperCase() === ref.name.toUpperCase());
+            if (exact?.packageName && exact.packageName.trim().length > 0) {
+                return exact.packageName.toUpperCase();
+            }
+            break; // the search answered — there is no package fact to be had from it
+        }
+        catch {
+            // search unavailable → retry, then fall through to the metadata probe
+            if (signal?.aborted || attempt + 1 >= PACKAGE_RESOLVE_ATTEMPTS)
+                break;
+            await pause(300);
         }
     }
-    catch {
-        // search unavailable → fall through to the hint below
-    }
+    // 2) the object's OWN metadata carries <adtcore:packageRef … name="…"> —
+    //    authoritative, and independent of the search index.
+    const fromMetadata = await packageFromObjectMetadata(client, ref, signal);
+    if (fromMetadata)
+        return fromMetadata;
+    // 3) the caller's `hint` is only a fallback (see the ordering rationale).
     if (hint && hint.trim().length > 0)
         return hint.trim().toUpperCase();
     return undefined;
+}
+/**
+ * Read the package straight off the object's metadata document. ADT object
+ * GETs (source types and DDIC alike) carry
+ * `<adtcore:packageRef adtcore:name="…">`, so this works even when the
+ * search index is down — which is exactly when the policy gate used to deny.
+ */
+async function packageFromObjectMetadata(client, ref, signal) {
+    const uri = ref.uri;
+    if (!uri)
+        return undefined;
+    try {
+        const res = await client.request({ path: uri, accept: 'application/xml, */*', signal });
+        const match = /<(?:[\w.-]+:)?packageRef\b[^>]*?(?:[\w.-]+:)?name\s*=\s*"([^"]+)"/.exec(res.text);
+        const name = match?.[1]?.trim();
+        return name ? name.toUpperCase() : undefined;
+    }
+    catch {
+        return undefined;
+    }
 }
 /** Human-readable label for an object type code (best effort). */
 export function typeLabel(type) {

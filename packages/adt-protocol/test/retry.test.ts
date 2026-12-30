@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { AdtClient } from '../lib/index.js';
+import { AdtClient, AdtError } from '../lib/index.js';
 
 /**
  * Transient-failure replay (deloitte-kic S4C, 2026-10-30).
@@ -9,8 +9,11 @@ import { AdtClient } from '../lib/index.js';
  * Available", a bare `fetch failed`, or an HTML 404 "Service cannot be
  * reached" for perfectly healthy endpoints. Before the replay layer every
  * such hiccup failed the whole tool turn; now:
- *   - 502/503/504 and the dispatcher's HTML page are retried for ALL verbs
- *     (the request provably never reached an application server);
+ *   - 502/503 and the dispatcher's HTML page are retried for ALL verbs (the
+ *     request provably never reached an application server); a 504 only for
+ *     replayable verbs — the gateway stopped WAITING and the system may have
+ *     run the request, so a POST is answered as "outcome unknown" instead of
+ *     being resent;
  *   - transport resets are retried for IDEMPOTENT verbs only — a replayed
  *     POST could create the object twice;
  *   - everything else (400/404/406 with an ADT body, …) fails immediately.
@@ -112,6 +115,67 @@ test('POST: a transport reset is NOT replayed (could create the object twice)', 
     /ADT request failed: fetch failed/,
   );
   assert.equal(calls.length, 1, 'the POST was sent exactly once');
+});
+
+test('POST: a 504 is NOT replayed — the gateway stopped waiting, the system may have run it', async () => {
+  const { fetch, calls } = fakeFetch(() => new Response('Gateway Timeout', { status: 504 }));
+  const client = new AdtClient(destination, fetch);
+  await assert.rejects(
+    () => client.request({ method: 'POST', path: '/sap/bc/adt/ddic/tables', body: '<x/>' }),
+    (error: unknown) => {
+      assert.ok(error instanceof AdtError, `expected AdtError, got ${error}`);
+      assert.match(error.message, /HTTP 504/);
+      assert.match(error.message, /outcome unknown/);
+      assert.equal(error.outcomeUnknown, true);
+      return true;
+    },
+  );
+  assert.equal(calls.length, 1, 'the POST was sent exactly once');
+});
+
+test('GET and PUT: a 504 is replayed (the verb is replayable) and is not an unknown outcome', async () => {
+  for (const method of ['GET', 'PUT'] as const) {
+    const { fetch, calls } = fakeFetch((_call, index) =>
+      index === 0 ? new Response('Gateway Timeout', { status: 504 }) : xmlOk(),
+    );
+    const client = new AdtClient(destination, fetch);
+    const res = await client.request({ method, path: '/sap/bc/adt/ddic/tables/zdemo' });
+    assert.equal(res.status, 200, method);
+    assert.equal(calls.length, 2, `${method}: exactly one replay`);
+  }
+});
+
+test('POST: a transport reset is an UNKNOWN outcome (the request may have arrived)', async () => {
+  const { fetch } = fakeFetch(() => {
+    throw new TypeError('fetch failed');
+  });
+  const client = new AdtClient(destination, fetch);
+  await assert.rejects(
+    () => client.request({ method: 'POST', path: '/sap/bc/adt/ddic/tables', body: '<x/>' }),
+    (error: unknown) => {
+      assert.ok(error instanceof AdtError, `expected AdtError, got ${error}`);
+      assert.match(error.message, /ADT request failed: fetch failed/);
+      assert.equal(error.outcomeUnknown, true);
+      return true;
+    },
+  );
+});
+
+test('a refused answer (HTTP 400) is a KNOWN outcome — nothing to read back', async () => {
+  const { fetch, calls } = fakeFetch(
+    () => new Response('<exc:exception><message>nope</message></exc:exception>', { status: 400 }),
+  );
+  const client = new AdtClient(destination, fetch);
+  await assert.rejects(
+    () => client.request({ method: 'POST', path: '/sap/bc/adt/ddic/tables', body: '<x/>' }),
+    (error: unknown) => {
+      assert.ok(error instanceof AdtError, `expected AdtError, got ${error}`);
+      assert.equal(error.outcomeUnknown, false);
+      assert.doesNotMatch(error.message, /outcome unknown/);
+      return true;
+    },
+  );
+  assert.equal(calls.length, 1);
 });
 
 test('the dispatcher HTML page on 404 is treated as transient, not as "object missing"', async () => {

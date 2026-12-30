@@ -40,6 +40,7 @@ import {
   type ToolExec,
   type ToolHost,
 } from '@nefevcore/abap-adt-core';
+import { createWorkbenchIntegration } from './workbench.js';
 
 /**
  * Loader event contract (declared by `@deepseek-ai/cordis-plugin-loader`,
@@ -134,7 +135,15 @@ async function apply(ctx: Context, config: Volatile<PluginConfig>): Promise<() =
   const registry = await AdtRegistry.create(composeLayers([currentEntry()]), {
     credentialResolver: credentialResolverOf(ctx),
     hostProfile: DSH_HOST_PROFILE,
+    // Managed bridge (open-rfc) log lines ride the plugin logger.
+    bridgeLogger: (level, message) => (level === 'error' ? error : level === 'warn' ? warn : info)(message),
   });
+
+  // Optional ABAP Workbench bridge (profile-level bundle): attaches the live
+  // registry as a provider and captures adt_* read/edit diffs per session.
+  // Completely inert when the Workbench bundle is not installed.
+  const workbench = createWorkbenchIntegration({ ctx, registry, logger });
+  if (workbench.enabled) info('abap-workbench bridge attached');
 
   // Plugin-level debugger session manager (core src/debugger.ts): the
   // listener identity outlives single tool calls, and the disposer detaches
@@ -195,8 +204,14 @@ async function apply(ctx: Context, config: Volatile<PluginConfig>): Promise<() =
     ctx.tools.register({
       ...rest,
       ...(presentResult ? { presentResult: presentResult as never } : {}),
-      execute: async (args: unknown, exec: unknown) =>
-        deepCompact(await execute(args as Record<string, unknown>, exec as ToolExec)),
+      execute: async (args: unknown, exec: unknown) => {
+        // The Workbench wrapper brackets adt_object_read / write / edit / delete
+        // with a source capture. It never masks or changes the tool outcome.
+        const value = await workbench.wrap(tool.name, args as Record<string, unknown>, exec, () =>
+          execute(args as Record<string, unknown>, exec as ToolExec),
+        );
+        return deepCompact(value);
+      },
     });
   }
 
@@ -209,6 +224,7 @@ async function apply(ctx: Context, config: Volatile<PluginConfig>): Promise<() =
   return async () => {
     disposed = true;
     await rebuildChain.catch(() => undefined);
+    workbench.dispose();
     await debuggerManager.dispose();
     await registry.dispose();
   };

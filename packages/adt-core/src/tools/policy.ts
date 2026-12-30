@@ -14,6 +14,7 @@ export function policyTools(deps: ToolDeps) {
   return [
     defineTool({
       name: 'adt_permissions',
+      access: 'read',
       description:
         'Show the effective ADT permission policy: whether transports are enabled, which transport request ' +
         'numbers are allowed, whether edits of transportable (non-$TMP) packages are permitted, which ' +

@@ -19,6 +19,7 @@
  * exported the same surface).
  */
 import { AdtRegistry, assembleAdtTools, composeLayers, Config as CoreConfig, credentialResolverOf, DebuggerManager, deepCompact, LockLedger, resolveEffectiveConfig, } from '@nefevcore/abap-adt-core';
+import { createWorkbenchIntegration } from './workbench.js';
 const name = 'abap-adt';
 /**
  * The DSH entry schema: the core's host-neutral Config wrapped `.volatile()`
@@ -93,7 +94,15 @@ async function apply(ctx, config) {
     const registry = await AdtRegistry.create(composeLayers([currentEntry()]), {
         credentialResolver: credentialResolverOf(ctx),
         hostProfile: DSH_HOST_PROFILE,
+        // Managed bridge (open-rfc) log lines ride the plugin logger.
+        bridgeLogger: (level, message) => (level === 'error' ? error : level === 'warn' ? warn : info)(message),
     });
+    // Optional ABAP Workbench bridge (profile-level bundle): attaches the live
+    // registry as a provider and captures adt_* read/edit diffs per session.
+    // Completely inert when the Workbench bundle is not installed.
+    const workbench = createWorkbenchIntegration({ ctx, registry, logger });
+    if (workbench.enabled)
+        info('abap-workbench bridge attached');
     // Plugin-level debugger session manager (core src/debugger.ts): the
     // listener identity outlives single tool calls, and the disposer detaches
     // every registered listener so an unloaded plugin leaks no debug sessions.
@@ -152,7 +161,12 @@ async function apply(ctx, config) {
         ctx.tools.register({
             ...rest,
             ...(presentResult ? { presentResult: presentResult } : {}),
-            execute: async (args, exec) => deepCompact(await execute(args, exec)),
+            execute: async (args, exec) => {
+                // The Workbench wrapper brackets adt_object_read / write / edit / delete
+                // with a source capture. It never masks or changes the tool outcome.
+                const value = await workbench.wrap(tool.name, args, exec, () => execute(args, exec));
+                return deepCompact(value);
+            },
         });
     }
     info(`plugin active: ${tools.length} tools registered`);
@@ -163,6 +177,7 @@ async function apply(ctx, config) {
     return async () => {
         disposed = true;
         await rebuildChain.catch(() => undefined);
+        workbench.dispose();
         await debuggerManager.dispose();
         await registry.dispose();
     };

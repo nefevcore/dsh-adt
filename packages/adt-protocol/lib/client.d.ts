@@ -18,13 +18,31 @@
 import { type XmlNode } from './xml.js';
 import { type AdtCreateTableRequest } from './tableddl.js';
 import { type AdtTextElements } from './textelements.js';
-import type { AdtActivationResult, AdtAtcResult, AdtAtcRunSummary, AdtBatchRequestPart, AdtBatchResponsePart, AdtCheckResult, AdtCreateObjectRequest, AdtCreateObjectResult, AdtCreateTableResult, AdtDebugBreakpoint, AdtDebugListenResult, AdtDebugStack, AdtDebugStepResult, AdtDebugVariable, AdtDestination, AdtDiscovery, AdtDumpDetail, AdtDumpSummary, AdtMessage, AdtObjectRef, AdtObjectSearchHit, AdtObjectVersion, AdtObjectLockInfo, AdtRunResult, AdtSearchResult, AdtSource, AdtSourceSearchHit, AdtStructureChanges, AdtStructureData, AdtStructureKind, AdtStructureWriteResult, AdtSystemInfo, AdtTransport, AdtUnitRunResult, AdtWhereUsedResult, AdtDataPreview, AdtCdsAssociationList, AdtCdsAssociationNavigation } from './types.js';
+import type { AdtActivationResult, AdtAtcResult, AdtAtcRunSummary, AdtBatchRequestPart, AdtBatchResponsePart, AdtCheckResult, AdtCreateObjectRequest, AdtCreateObjectResult, AdtCreateTableResult, AdtDebugBreakpoint, AdtDebugListenResult, AdtDebugStack, AdtDebugStepResult, AdtDebugVariable, AdtDestination, AdtDiscovery, AdtDumpDetail, AdtDumpSummary, AdtMessage, AdtObjectRef, AdtObjectSearchHit, AdtObjectVersion, AdtObjectLockInfo, AdtRunResult, AdtSearchResult, AdtSource, AdtSourceSearchHit, AdtStructureChanges, AdtStructureData, AdtStructureKind, AdtStructureWriteResult, AdtSystemInfo, AdtTransport, AdtUnitRunResult, AdtWhereUsedResult, AdtDataPreview, AdtCdsAssociationList, AdtCdsAssociationNavigation, AdtGatewayErrorSummary, AdtGatewayErrorDetail, AdtAtcWorklistFinding, AdtAtcExemptionProposal, AdtAtcApproverCandidate, AdtQuickfixProposal, AdtQuickfixDelta, AdtCreatableType, AdtValidationResult } from './types.js';
 /** Error raised for HTTP-level or protocol-level failures. */
 export declare class AdtError extends Error {
     readonly status?: number | undefined;
     readonly adtMessages: AdtMessage[];
     readonly responseBody?: string | undefined;
-    constructor(message: string, status?: number | undefined, adtMessages?: AdtMessage[], responseBody?: string | undefined);
+    /**
+     * The request left this process and the error cannot prove the
+     * application server did NOT process it: a 504, a transport reset, an
+     * abort or a deadline on a verb whose replay is not safe. Absent (`false`)
+     * means the outcome is known — the system answered, or the request
+     * provably never left. Whoever retries an `outcomeUnknown` failure reads
+     * the object back first: the change may already be there.
+     */
+    readonly outcomeUnknown: boolean;
+    constructor(message: string, status?: number | undefined, adtMessages?: AdtMessage[], responseBody?: string | undefined, 
+    /**
+     * The request left this process and the error cannot prove the
+     * application server did NOT process it: a 504, a transport reset, an
+     * abort or a deadline on a verb whose replay is not safe. Absent (`false`)
+     * means the outcome is known — the system answered, or the request
+     * provably never left. Whoever retries an `outcomeUnknown` failure reads
+     * the object back first: the change may already be there.
+     */
+    outcomeUnknown?: boolean);
 }
 interface AdtRequestOptions {
     method?: 'GET' | 'POST' | 'PUT' | 'DELETE' | 'PATCH';
@@ -63,6 +81,20 @@ export declare class AdtClient {
     private csrfToken;
     /** Cached "/debugger/stack not available on this release" note (probed once). */
     private stackUnavailable?;
+    /**
+     * Requests in a row that ended in a REJECTED LOGON (HTTP 401) with no
+     * authenticated answer in between.
+     *
+     * Basic authentication logs on with every request, so an agent retry loop
+     * against an expired password is a row of failed logons — and SAP answers
+     * those by locking the account (`login/fails_to_user_lock`). At
+     * AUTH_FAILURE_LIMIT the destination stops sending until `ping()` re-arms it.
+     *
+     * Only a 401 the request could not recover from is counted, and any 2xx
+     * resets the count: a stateful session that expired answers 401 on the write
+     * too, and that one is recovered in-place by the session retry.
+     */
+    private authFailures;
     private readonly base;
     private readonly fetchImpl;
     /** Connection identifier sent as `sap-adt-connection-id` on every request. */
@@ -91,6 +123,17 @@ export declare class AdtClient {
     private ensureCsrfToken;
     /** Reset cached session state (cookies + CSRF). */
     resetSession(): void;
+    /**
+     * Count one rejected logon and return the error to throw; at the limit the
+     * error says that the destination is now blocked.
+     *
+     * Not counted for a destination that sends no credentials: there a 401 is
+     * the system's answer to an anonymous request, not a failed password, and no
+     * account is at stake.
+     */
+    private noteAuthFailure;
+    /** The refusal a blocked destination answers instead of sending anything. */
+    private authBlockedError;
     /** Fetch the discovery document (AtomPub service doc; tolerant of simple XML).
      *
      * The destination's `sap-client`/`sap-language` ride along (audit P3):
@@ -245,6 +288,58 @@ export declare class AdtClient {
         includeExemptedFindings?: boolean;
         signal?: AbortSignal;
     }): Promise<AdtAtcResult>;
+    /**
+     * Fetch the ATC WORKLIST of one run — the finding form that carries the
+     * quickfixInfo / checksum attributes the exemption flow needs as markerId
+     * (the checkstyle result of getAtcResult does not carry them).
+     */
+    getAtcWorklist(displayId: string, options?: {
+        signal?: AbortSignal;
+    }): Promise<AdtAtcWorklistFinding[]>;
+    /**
+     * Prefill an ATC exemption request: GET the exemption proposal the backend
+     * builds for a finding markerId (= the finding's quickfixInfo attribute
+     * from the worklist form). Read-only.
+     */
+    getAtcExemptionProposal(markerId: string, options?: {
+        signal?: AbortSignal;
+    }): Promise<AdtAtcExemptionProposal>;
+    /**
+     * Submit an ATC exemption request. The markerId identifies the finding; the
+     * prefilled proposal (from getAtcExemptionProposal) is amended with the
+     * caller's approver / reason / justification / notify and posted back.
+     */
+    submitAtcExemption(markerId: string, proposalRaw: string, amendments: {
+        approver?: string;
+        reason?: string;
+        justification?: string;
+        notify?: 'never' | 'on_rejection' | 'always';
+        signal?: AbortSignal;
+    }): Promise<{
+        severity?: string;
+        message?: string;
+    }>;
+    /**
+     * ATC customizing: exemption reasons and whether a justification is
+     * mandatory — the metadata an agent needs before submitting an exemption.
+     */
+    getAtcCustomizing(options?: {
+        signal?: AbortSignal;
+    }): Promise<{
+        reasons: Array<{
+            id?: string;
+            title?: string;
+            justificationMandatory?: boolean;
+        }>;
+        properties: Record<string, string>;
+    }>;
+    /**
+     * Exemption approver candidates — the system users feed (Atom). Names feed
+     * the `approver` field of an exemption request.
+     */
+    listAtcApproverCandidates(options?: {
+        signal?: AbortSignal;
+    }): Promise<AdtAtcApproverCandidate[]>;
     /** List transport requests of the current user (or all users). */
     listTransports(options?: {
         allUsers?: boolean;
@@ -391,6 +486,55 @@ export declare class AdtClient {
         view?: 'default' | 'summary' | 'formatted';
         signal?: AbortSignal;
     }): Promise<AdtDumpDetail>;
+    /**
+     * List gateway error log entries (the Atom feed). Same $-style filter
+     * dialect as the dumps feed, but the user filter attribute is `username`.
+     */
+    listGatewayErrors(options?: {
+        user?: string;
+        from?: string;
+        to?: string;
+        top?: number;
+        skip?: number;
+        signal?: AbortSignal;
+    }): Promise<AdtGatewayErrorSummary[]>;
+    /** Read one gateway error log entry in full (call stack, source, exceptions). */
+    getGatewayError(errorType: string, transactionId: string, options?: {
+        signal?: AbortSignal;
+    }): Promise<AdtGatewayErrorDetail>;
+    /**
+     * Quickfix Step A — evaluate which quickfixes the backend offers at a
+     * source position. `uri` is the object's source URI (…/source/main);
+     * `line`/`column` are 1-based. The CURRENT source is the request body.
+     */
+    evaluateQuickfixes(uri: string, line: number, column: number, source: string, options?: {
+        signal?: AbortSignal;
+    }): Promise<AdtQuickfixProposal[]>;
+    /**
+     * Quickfix Step B — apply one proposal: returns text-replacement deltas the
+     * CALLER applies locally and then saves (the service never writes). The
+     * proposal handle and userContent come from {@link evaluateQuickfixes}.
+     */
+    applyQuickfix(proposal: AdtQuickfixProposal, objectUri: string, line: number, column: number, source: string, options?: {
+        signal?: AbortSignal;
+    }): Promise<AdtQuickfixDelta[]>;
+    /**
+     * The authoritative creatable-object-type catalog of this backend
+     * (POST /repository/typestructure with an empty body).
+     */
+    listCreatableTypes(options?: {
+        signal?: AbortSignal;
+    }): Promise<AdtCreatableType[]>;
+    /**
+     * Validate an object creation BEFORE writing (the per-type `…/validation`
+     * endpoints; query-param form). Returns the backend severity/message.
+     */
+    validateCreation(type: string, name: string, options?: {
+        description?: string;
+        packageName?: string;
+        parentName?: string;
+        signal?: AbortSignal;
+    }): Promise<AdtValidationResult>;
     /** Shared console-run round trip of runProgram/runClass (stateful, 300s). */
     private runConsole;
     /**
@@ -541,7 +685,12 @@ export declare class AdtClient {
      * right session context, exactly like the outer request would carry them.
      */
     private innerBatchPath;
-    /** Lightweight reachability + auth probe. */
+    /**
+     * Lightweight reachability + auth probe — and the one way to re-arm the
+     * logon breaker (see `authFailures`): a ping is a deliberate act and costs
+     * exactly one logon attempt. It resets nothing else on purpose: a live debug
+     * session rides this client's cookie jar.
+     */
     ping(options?: {
         signal?: AbortSignal;
     }): Promise<{

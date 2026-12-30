@@ -54,10 +54,48 @@ const policySchema = z.object({
   allowDebugVariables: z.boolean(),
 });
 
+/**
+ * ADT-over-RFC bridge block (see docs/rfc-bridge-destination-plan.md). A
+ * destination carrying `bridge` routes its ADT traffic through
+ * `SADT_REST_RFC_ENDPOINT` over RFC instead of direct ICM HTTP — for systems
+ * only reachable via SAProuter's NI route (Eclipse ADT works, REST does not).
+ */
+const bridgeSchema = z.object({
+  /** Application server host as SAP sees it (managed mode: required). */
+  ashost: z.string(),
+  /** Instance number, default `00`. */
+  sysnr: z.string(),
+  /** SAProuter route string `/H/<router>/S/3299`. */
+  saprouter: z.string(),
+  /** Credential reference for the router password (`/W/<pw>`); never inline. */
+  saprouterPasswordEnv: z.string(),
+  /** `managed` (default; in-process open-rfc bridge) / `external`. */
+  mode: z.union(['managed', 'external']),
+  /** Already-running bridge base URL (external mode: required). */
+  url: z.string(),
+  /** Close the idle RFC connection after N minutes (default 10; 0 = never). */
+  idleTimeoutMinutes: z.number(),
+  /** Debug: fixed port instead of a random one. */
+  port: z.number(),
+});
+
+export type BridgeConfig = Schemastery.TypeT<typeof bridgeSchema>;
+
 const destinationSchema = z.object({
   name: z.string().required(),
-  /** Scheme + host + port, e.g. `https://sap.example.com:443`. */
-  url: z.string().required(),
+  /**
+   * Scheme + host + port, e.g. `https://sap.example.com:443`. Required for
+   * direct ADT HTTP destinations; a destination with a `bridge` block may
+   * omit it (see {@link resolveTransport}).
+   */
+  url: z.string(),
+  /**
+   * ADT-over-RFC bridge transport (RFC-only systems). Presence selects the
+   * bridge path explicitly — no auto-probing. `url` inside the block means
+   * an already-running external bridge; otherwise the plugin hosts an
+   * in-process bridge (open-rfc).
+   */
+  bridge: bridgeSchema,
   /**
    * Free-text description of the connection (what the system is for, which
    * project/team/landscape it belongs to). Shown by adt_list_destinations
@@ -214,6 +252,7 @@ const KNOWN_TOP_LEVEL_KEYS = new Set<string>([...SCALAR_KEYS, 'destinations', 'c
 const KNOWN_DESTINATION_KEYS = new Set<string>([
   'name',
   'url',
+  'bridge',
   'description',
   'client',
   'language',
@@ -225,6 +264,81 @@ const KNOWN_DESTINATION_KEYS = new Set<string>([
   'profile',
   'policy',
 ]);
+const KNOWN_BRIDGE_KEYS = new Set<string>([
+  'ashost',
+  'sysnr',
+  'saprouter',
+  'saprouterPasswordEnv',
+  'mode',
+  'url',
+  'idleTimeoutMinutes',
+  'port',
+]);
+
+/**
+ * The transport a destination resolves to (the decision matrix of
+ * docs/rfc-bridge-destination-plan.md §3.2):
+ *
+ *   - `http`    — direct ADT HTTP on `dest.url` (the status quo)
+ *   - `external`— an already-running bridge at `bridge.url`
+ *   - `managed` — the plugin hosts an in-process bridge (open-rfc)
+ */
+export type TransportKind = 'http' | 'external' | 'managed';
+
+/**
+ * The bridge block of a destination, ignoring schemastery's minted empty
+ * `{}` default (which must behave exactly like "no bridge").
+ */
+export function bridgeOf(dest: { bridge?: BridgeConfig }): BridgeConfig | undefined {
+  return dest.bridge && Object.keys(dest.bridge).length > 0 ? dest.bridge : undefined;
+}
+
+export function resolveTransport(dest: {
+  url?: string;
+  bridge?: BridgeConfig;
+}): { kind: TransportKind; url?: string } {
+  const bridge = bridgeOf(dest);
+  if (!bridge) return { kind: 'http', url: dest.url };
+  if (bridge.url) return { kind: 'external', url: bridge.url };
+  if (bridge.mode === 'external') {
+    throw new ConfigError(
+      `bridge.mode is external but bridge.url is missing — set bridge.url to the running bridge, ` +
+        `or remove mode to use the in-process managed bridge`,
+    );
+  }
+  return { kind: 'managed' };
+}
+
+/** Configuration error with the destination context attached. */
+export class ConfigError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'ConfigError';
+  }
+}
+
+/**
+ * Cross-field validation of one destination (beyond what the schema alone can
+ * express): the url/bridge decision matrix and the bridge block's own
+ * required fields. Throws {@link ConfigError} with the destination named.
+ */
+export function validateDestinationTransport(dest: {
+  name: string;
+  url?: string;
+  bridge?: BridgeConfig;
+}): void {
+  const kind = resolveTransport(dest); // throws on contradictory bridge config
+  if (kind.kind === 'http' && !dest.url) {
+    throw new ConfigError(
+      `destination "${dest.name}" has no url and no bridge block — set url (direct ADT HTTP) or a bridge block (RFC transport)`,
+    );
+  }
+  if (kind.kind === 'managed' && !bridgeOf(dest)!.ashost) {
+    throw new ConfigError(
+      `destination "${dest.name}" uses a managed bridge but bridge.ashost is missing (the SAP application server host)`,
+    );
+  }
+}
 const KNOWN_POLICY_KEYS = new Set<string>(POLICY_KEYS);
 
 /** The dsh home directory: `${DSH_HOME}` or `~/.dsh`. */
@@ -322,6 +436,25 @@ export function validateExternalConfig(parsed: unknown, path: string): Partial<P
       throw new Error(
         `[abap-adt] unknown destination keys in ${path} (destination "${dest.name}"): ` +
           `${unknownDest.join(', ')} (known keys: ${[...KNOWN_DESTINATION_KEYS].join(', ')})`,
+      );
+    }
+    const bridge = bridgeOf(dest);
+    if (bridge) {
+      const unknownBridge = Object.keys(bridge).filter((key) => !KNOWN_BRIDGE_KEYS.has(key));
+      if (unknownBridge.length > 0) {
+        throw new Error(
+          `[abap-adt] unknown bridge keys in ${path} (destination "${dest.name}"): ` +
+            `${unknownBridge.join(', ')} (known keys: ${[...KNOWN_BRIDGE_KEYS].join(', ')})`,
+        );
+      }
+      try {
+        validateDestinationTransport(dest);
+      } catch (error) {
+        throw new Error(`[abap-adt] invalid bridge config in ${path}: ${(error as Error).message}`);
+      }
+    } else if (!dest.url) {
+      throw new Error(
+        `[abap-adt] destination "${dest.name}" in ${path} has no url and no bridge block`,
       );
     }
     if (dest.policy) {

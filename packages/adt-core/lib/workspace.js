@@ -47,7 +47,13 @@ function workspaceFileHeader(profile) {
 // ---------------------------------------------------------------------------
 /** YAML-serialize one scalar (round-trip-safe quoting, e.g. "100" stays text). */
 function scalar(value) {
-    return stringify(value).trim();
+    // `lineWidth: 0` disables the YAML emitter's default 80-column folding.
+    // Without it a long scalar is folded onto a continuation line with NO
+    // indentation; embedded as `    description: …` that continuation lands at
+    // column 0 and the whole file stops parsing ("Implicit keys need to be on a
+    // single line") — the next start after writing a long description failed
+    // exactly that way (deloitte-kic workspace file, 2026-10-30).
+    return stringify(value, { lineWidth: 0 }).trim();
 }
 /**
  * Serialize a value as YAML lines under `key` at the given indent: scalars
@@ -145,7 +151,9 @@ function renderWorkspaceConfig(layer, profile) {
 function renderDestination(dest, lines, profile) {
     const record = dest;
     lines.push(`  - name: ${scalar(dest.name)}`);
-    lines.push(`    url: ${scalar(dest.url)}`);
+    if (dest.url !== undefined) {
+        lines.push(`    url: ${scalar(dest.url)}`);
+    }
     const templates = [];
     const emit = (key, template) => {
         if (record[key] !== undefined)
@@ -153,6 +161,27 @@ function renderDestination(dest, lines, profile) {
         else
             templates.push(template);
     };
+    // RFC bridge transport block (docs/rfc-bridge-destination-plan.md §3): a
+    // destination carrying it routes ADT over SADT_REST_RFC_ENDPOINT instead of
+    // direct ICM HTTP (url then optional). Ignore schemastery's minted empty {}.
+    if (record.bridge !== undefined && Object.keys(record.bridge).length > 0) {
+        const bridge = record.bridge;
+        lines.push('    bridge:');
+        if (bridge.ashost !== undefined)
+            lines.push(`      ashost: ${scalar(bridge.ashost)}`);
+        if (bridge.sysnr !== undefined)
+            lines.push(`      sysnr: ${scalar(bridge.sysnr)}`);
+        if (bridge.saprouter !== undefined)
+            lines.push(`      saprouter: ${scalar(bridge.saprouter)}`);
+        if (bridge.url !== undefined)
+            lines.push(`      url: ${scalar(bridge.url)}`);
+    }
+    else {
+        templates.push({
+            label: 'bridge:',
+            description: 'ADT-over-RFC transport for RFC-only systems (ashost+sysnr = managed; url = external bridge) — activation/debugger hard-blocked',
+        });
+    }
     emit('description', {
         label: 'description: ',
         description: 'free-text connection description — what this system is for; shown by adt_list_destinations',

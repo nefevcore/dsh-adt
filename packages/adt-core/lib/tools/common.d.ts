@@ -11,6 +11,22 @@ import type { AdtPolicy } from '../policy.js';
  */
 export declare function assertExplicitTransport(policy: AdtPolicy, transport: string | undefined, toolName: string, objectName?: string): void;
 /**
+ * Transport capability gates (docs/rfc-bridge-destination-plan.md §4.6).
+ *
+ * The ADT-over-RFC path (`SADT_REST_RFC_ENDPOINT`) runs every call as an
+ * independent ADT session with no HTTP session behind it: an activation call
+ * answers HTTP 200 while the inactive worklist was already drained by the
+ * preceding UNLOCK — a silent no-op. Activation must therefore FAIL LOUDLY
+ * on bridge destinations instead of reporting success; the same applies to
+ * the debugger, which needs a session for breakpoints and long polling.
+ */
+export declare const TRANSPORT_ACTIVATE_UNSUPPORTED: string;
+export declare const TRANSPORT_DEBUGGER_UNSUPPORTED: string;
+/** Hard-fail an explicit activation attempt on a transport that cannot activate. */
+export declare function assertTransportCanActivate(entry: RegistryDestination): void;
+/** Hard-fail debugger tools on a transport without HTTP sessions. */
+export declare function assertTransportDebugger(entry: RegistryDestination): void;
+/**
  * Does this error mean "the backend profile does not expose the service"
  * (404/405 on the service endpoint)? A type predicate: inside the branch
  * `error` is narrowed to AdtError, so remedies can cite `error.status`.

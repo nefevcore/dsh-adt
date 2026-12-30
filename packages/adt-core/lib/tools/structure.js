@@ -40,11 +40,13 @@ const STRUCTURE_DATA_PROPERTIES = {
 const KIND_DESCRIPTIONS = {
     MSAG: 'messages: [{number, text, selfExplanatory}] — full replacement list (absent numbers are deleted)',
     DOMA: 'properties {datatype,length,decimals,conversionExit,signExists,lowercase,valueTable} + fixedValues: [{low,high,description}] (full replacement)',
-    DTEL: 'properties {typeKind,typeName,dataType,dataTypeLength,dataTypeDecimals} + labels {shortText,mediumText,longText,heading}',
+    DTEL: 'properties {typeKind,typeName,dataType,dataTypeLength,dataTypeDecimals} + labels {shortText,mediumText,longText,heading}' +
+        ' — labels are constrained by the field length: a data element on a CHAR(2) domain cannot carry text labels ' +
+        '(the backend answers "… length 6 > maximum length 0" at activation), so leave labels out for very short fields',
     TTYP: 'properties {typeKind,typeName,accessType,keyDefinition,keyKind}',
 };
 /** Render a parsed structure generically (kind-aware). */
-function renderStructure(data) {
+export function renderStructure(data) {
     const lines = [`${data.kind} ${data.name}${data.description ? ` — ${data.description}` : ''}`];
     if (data.packageName)
         lines.push(`package: ${String(data.packageName)}`);
@@ -108,6 +110,7 @@ export function structureTools(deps) {
     const { registry, ledger } = deps;
     const readStructure = defineTool({
         name: 'adt_read_structure',
+        access: 'read',
         description: 'Read the STRUCTURED metadata of a DDIC object as typed JSON — use this (not adt_read_object) for ' +
             'message classes (MSAG), domains (DOMA), data elements (DTEL) and table types (TTYP): their content ' +
             'is metadata, not source code. Returns messages / properties / fixedValues / labels depending on kind. ' +
@@ -160,6 +163,7 @@ export function structureTools(deps) {
     });
     const writeStructure = defineTool({
         name: 'adt_write_structure',
+        access: 'write',
         description: 'Change the STRUCTURED metadata of a DDIC object (message classes/domains/data elements/table ' +
             'types) — the counterpart of adt_write_object for objects that have no source code. Provide ONLY ' +
             'the fields to change; everything else round-trips untouched (read-modify-write under a lock). ' +

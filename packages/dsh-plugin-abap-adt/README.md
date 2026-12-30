@@ -4,7 +4,7 @@
 [![license](https://img.shields.io/badge/license-MIT-green)](https://github.com/nefevcore/dsh-adt)
 [![dsh plugin](https://img.shields.io/badge/dsh--plugin-listed-blue)](https://github.com/topics/dsh-plugin)
 
-Agent-native SAP ABAP access for the [DeepSeek Harness (DSH)](https://github.com/deepseek-ai/deepseek-harness): a Cordis plugin that registers **32 `adt_*` tools** speaking the ADT REST protocol directly — no SAP libraries, no IDE required (headless). An AI agent gets the full development loop: **search → read → edit → activate → unit test → ATC → transport → execute → debug → error analysis**, plus agent-scale capabilities (protocol-level `$batch`, whole-package release gates, DDIC structured editors, one-step table creation from field lists, conflict-checked local snapshots, source export to local `.abap`, offline abaplint) and conversational destination management (create connections from the local SAP GUI list by just chatting). Releasing a transport is deliberately left to humans — the agent stages everything up to a releasable request.
+Agent-native SAP ABAP access for the [DeepSeek Harness (DSH)](https://github.com/deepseek-ai/deepseek-harness): a Cordis plugin that registers **37 `adt_*` tools** speaking the ADT REST protocol directly — no SAP libraries, no IDE required (headless). An AI agent gets the full development loop: **search → read → edit → activate → unit test → ATC → transport → execute → debug → error analysis**, plus agent-scale capabilities (protocol-level `$batch`, whole-package release gates, DDIC structured editors, one-step table creation from field lists, conflict-checked local snapshots, source export to local `.abap`, offline abaplint) and conversational destination management (create connections from the local SAP GUI list by just chatting). Releasing a transport is deliberately left to humans — the agent stages everything up to a releasable request.
 
 Looking for more DSH plugins? Browse the [`dsh-plugin`](https://github.com/topics/dsh-plugin) topic on GitHub (this plugin is listed there).
 
@@ -21,11 +21,13 @@ Looking for more DSH plugins? Browse the [`dsh-plugin`](https://github.com/topic
 | Zero-config demo | built-in mock ADT server (`demo` destination) — try everything without an SAP system |
 | Permission policy | global defaults + per-destination overrides: transport allowlists, package globs, transportable-edit / execution / batch-write switches, dev/qa/prd profiles |
 
-## Install & update (DSH ≥ 0.2.0)
+## Install & update (DSH ≥ 0.2.2-rc.1)
 
-**0.12.2 requires DSH ≥ 0.2.0-rc.2** (volatile entry config; older DSH: stay on 0.12.0). Installation goes through the **DSH Plugin Manager** (the Web UI Plugins panel or the `plugin_manager` tool; requires pnpm on PATH). DSH profiles are pnpm-managed (`~/.dsh/profiles/<name>/` has a `pnpm-workspace.yaml`) — **don't run `npm install` inside a profile**. The npm tarball (≥ 0.12.2) ships `preset/cordis.patch.yml`, so a creator-mode agent can install everything from npm alone with the repository's `presets/abap-dev/INSTALL-PROMPT.md`.
+**0.13.0 requires DSH ≥ 0.2.2-rc.1** (volatile entry config + declaration-row presets, plus the 0.2.2 standard-preset baseline; older DSH: stay on 0.12.2). Installation goes through the **DSH Plugin Manager** (the Web UI Plugins panel or the `plugin_manager` tool; `install_bundle` / `list_bundles` / `list_plugins` / `set_bundle` / `remove_bundle`; requires pnpm on PATH). DSH profiles are pnpm-managed (`~/.dsh/profiles/<name>/` has a `pnpm-workspace.yaml`) — **don't run `npm install` inside a profile**. The npm tarball ships a complete `preset/` directory (`package.json`, `cordis.patch.yml`, `locale/`, `icon.svg`), so a creator-mode agent can install everything from npm alone with the repository's `presets/abap-dev/INSTALL-PROMPT.md`.
 
-**Not loaded by default, by design.** The package declares no `dsh.bundle` of its own: nothing promotes it into the global layer, and per-session scoping is exactly what this plugin wants. Activation happens through the **ABAP Development preset bundle** ([`presets/abap-dev/`](../../presets/abap-dev/) in the repository): one `@deepseek-ai/dsh-agent-preset` declaration row (`preset-abap-adt`) based on the shipped `standard` preset, with the persona replaced by an ABAP-specific one (tool guidance, development loop, transport-request discipline) and this plugin appended as its `abap-adt` row — so ONLY sessions created on that preset load the `adt_*` tools.
+The package and the preset bundle declare `engines.dsh: ^0.2.2-rc.1`: DSH's compatibility preflight blocks an incompatible install/activation with `incompatible-version` instead of failing inside the plugin (do not grant a version exemption without explicitly accepting the crash/data-loss risk). Both also carry the display metadata (`locale/en.json` + `locale/zh.json` `meta.title`/`meta.description`, `icon.svg`, exported `./icon` + `./locale/*.json`) so the Plugins page shows a real title, description and icon.
+
+**Not loaded by default, by design.** The package declares no `dsh.bundle` of its own: nothing promotes it into the global layer, and per-session scoping is exactly what this plugin wants. Activation happens through the **ABAP Development preset bundle** ([`presets/abap-dev/`](../../presets/abap-dev/) in the repository): one `@deepseek-ai/dsh-agent-preset` declaration row (`preset-abap-adt`) based on the shipped 0.2.2-rc.1 `standard` preset (including `time-context` and `tool-schedule`), with the persona replaced by an ABAP-specific one (tool guidance, development loop, transport-request discipline) and this plugin appended as its `abap-adt` row — so ONLY sessions created on that preset load the `adt_*` tools.
 
 From a repository checkout:
 
@@ -33,7 +35,7 @@ From a repository checkout:
 pnpm install && pnpm build       # builds packages/*/lib — the preset row points here
 ```
 
-then install the preset bundle with the Plugin Manager (target = the absolute `presets/abap-dev` directory) and restart DSH once; pick "ABAP Development" from the preset chip on new sessions. When this package is installed from npm instead, point the preset row's `name` at `'@nefevcore/abap-adt-dsh-plugin'`.
+then install the preset bundle with the Plugin Manager (target = the absolute `presets/abap-dev` directory). Read the returned `application`: install a **new** bundle can activate through HMR; `restart-required` (or a plugin-page code/icon change) means restart DSH once; pick "ABAP Development" from the preset chip on new sessions. When this package is installed from npm instead, point the preset row's `name` at `'@nefevcore/abap-adt-dsh-plugin'`.
 
 The plugin row inside the preset (what scopes the tools):
 
@@ -46,6 +48,17 @@ The plugin row inside the preset (what scopes the tools):
     # <workspace>/.dsh-abap-adt/destinations.yaml (see below); global fallbacks
     # and permission policy in the volatile abap-adt entry config (below)
 ```
+
+### Upgrading to 0.13.0 (DSH 0.2.0 → 0.2.2)
+
+DSH 0.2.1 and 0.2.2 keep the 0.2.0 plugin contract (`apply`/`inject`/`Config`, volatile config, `loader/volatile-update`, `ctx.tools.register`) but tighten packaging, distribution and the shipped `standard` preset:
+
+1. Update the preset bundle (`presets/abap-dev` or the npm `preset/` copy) and rebuild: its non-ABAP rows are rebased on the shipped 0.2.2-rc.1 `standard` preset (`time-context`, `tool-schedule`, `tool-plugin-market`, `tool-fs` `applyPatch: false`, no `backgroundMode`, no codex/claude-code/ralph rows).
+   - 0.2.2 folded `list_agents` into `tool-subagent-control`: drop the separate `@deepseek-ai/dsh-tool-subagent-control/list-agents` row — that subpath is gone and the row makes preset activation fail.
+   - 0.2.2 replaced `tool-subagent`'s `modelSelectionSettings` with `modelSelection` + `modelDiscovery`.
+2. Reinstall or re-link the bundle, then read the `application` result: a new bundle may apply via HMR; replacing already-loaded plugin code needs a DSH restart.
+3. DSH enforces `engines.dsh` / DSH peer ranges at install and activation. Upgrade DSH to ≥ 0.2.2-rc.1; `plugin_manager list_version_exemptions` shows the runtime version, and a version exemption is an explicit crash/data-loss risk acceptance.
+4. Bundle and plugin display metadata come from exported `locale/*.json` + `icon`; missing metadata falls back to the package name/description and default artwork.
 
 ### Upgrading to 0.12.2 (DSH 0.1.x → 0.2.0)
 
@@ -105,9 +118,9 @@ destinations:
 
 Inspect the effective policy at runtime with the `adt_permissions` tool.
 
-## Tool family (32 tools)
+## Tool family (37 tools)
 
-System & connections (`adt_list_destinations`, `adt_list_gui_connections`, `adt_create_destination`, `adt_system_info`, `adt_ping`, `adt_permissions`) · search & browse (`adt_search`, `adt_where_used`, `adt_cochange`) · object CRUD — four tools, one per verb (`adt_object_write` create-or-override, `adt_object_read` with local snapshot and capability matrix, `adt_object_edit` with OCC conflict checks, `adt_object_delete`) · lifecycle (`adt_activate`, `adt_check`, `adt_lock_info`, `adt_unlock_all`) · testing (`adt_run_unit_tests`, `adt_run_atc`, `adt_atc_runs`) · transports (`adt_transports` list+detail, `adt_object_versions`, `adt_version_diff` — release is intentionally not exposed) · data (`adt_data_preview` with offset/length window) · batch/local (`adt_batch`, `adt_release_gate`, `adt_export_objects`, `adt_local_check`) · execution & errors (`adt_execute`, `adt_dumps` ST22 list+detail) · debugger (`adt_debug`: one tool, nine actions) · sweep (`adt_selfcheck`).
+System & connections (`adt_list_destinations`, `adt_list_gui_connections`, `adt_create_destination`, `adt_system_info`, `adt_ping`, `adt_permissions`) · search & browse (`adt_search`, `adt_where_used`, `adt_cochange`, `adt_object_types` creatable-type catalog + creation validation) · object CRUD — four tools, one per verb (`adt_object_write` create-or-override, `adt_object_read` with local snapshot and capability matrix, `adt_object_edit` with OCC conflict checks, `adt_object_delete`) · lifecycle (`adt_activate`, `adt_check`, `adt_lock_info`, `adt_unlock_all`) · testing (`adt_run_unit_tests`, `adt_run_atc`, `adt_atc_runs`, `adt_quickfix`, `adt_atc_exemption`) · transports (`adt_transports` list+detail, `adt_object_versions`, `adt_version_diff`, `adt_transport_diff` — release is intentionally not exposed) · data (`adt_data_preview` with offset/length window) · batch/local (`adt_batch`, `adt_release_gate`, `adt_export_objects`, `adt_local_check`) · execution & errors (`adt_execute`, `adt_dumps` ST22 list+detail, `adt_gateway_errors`) · debugger (`adt_debug`: one tool, nine actions) · sweep (`adt_selfcheck`).
 
 Full documentation: [dsh-adt repository](https://github.com/nefevcore/dsh-adt).
 

@@ -200,6 +200,7 @@ export function localTools(_deps, ctx) {
     return [
         defineTool({
             name: 'adt_local_check',
+            access: 'read',
             description: 'Run abaplint (offline static analysis) over a directory of ABAP sources (.abap). Pairs with ' +
                 'adt_export_objects: export a package, check it locally before anything touches SAP, fix findings, ' +
                 'then write + activate + transport in one pass. Real ATC lives in the SAP backend and cannot run ' +

@@ -1,6 +1,7 @@
 # DSH v0.2 插件契约变化报告
 
 > **适用范围**：DSH（DeepSeek Harness）`0.1.2-rc.1` → `0.2.0-rc.2`，面向插件/预设作者。
+> **0.2.1 增补**：DSH `0.2.0-rc.2` → `0.2.1-rc.2` 的变化见文末第 11 节；**0.2.2 增补**（`0.2.1-rc.2` → `0.2.2-rc.1`，主要是 standard 预设漂移）见第 12 节；第 1–10 节仍描述 0.1.2 → 0.2.0。
 > **证据来源**：dsh-abap-adt 0.12.1 迁移实操（本仓库，362 项测试全绿）+ 对 dsh 0.2.0-rc.2 安装内源码、类型声明与各包 README 的逐点核验。标注「文档依据」的条目引自 dsh 随包文档；其余均为运行时实测。
 > **日期**：2026-09-30。
 
@@ -225,3 +226,189 @@ declare module '@deepseek-ai/cordis' {
 | `install_bundle` 行为 / `ambiguous-install` / `link:` 安装 / `application` 字段 | 本机 web profile 实际安装与 `list_plugins` 验证 |
 | CLI 退化为 pnpm 透传 | `dsh --help` / `dsh plugin --help` 实测 |
 | schemastery `^` 范围分裂陷阱 | 本仓库迁移实测（运行时 `volatile is not a function` 后修复） |
+
+---
+
+## 11. 0.2.1 增补（0.2.0-rc.2 → 0.2.1-rc.2）
+
+> **证据来源**：dsh-abap-adt 0.13.0 迁移实操（本仓库，全量测试全绿）+ 对桌面版 0.2.1-rc.2 安装内
+> （`app.asar`）源码、`@deepseek-ai/dsh-app-boot` / `dsh-plugin-manager` / `dsh-tools` /
+> `dsh-agent-preset` / `dsh-agent-preset-registry` 包源码与 README，以及 npm 上 0.2.0-rc.2 /
+> 0.2.1-rc.2 对应 tarball 的逐文件对比。**日期**：2026-10-27。
+
+### 11.1 摘要
+
+0.2.1 **没有**改动 0.2.0 的运行时插件契约：`apply` / `inject` / `Config`、volatile 配置与
+`loader/volatile-update`、`ctx.tools.register({ name, description, parameters, execute, presentResult? })`
+以及 `Volatile<T>` / `.volatile()` 的语义全部沿用。破坏面集中在**分发与展示**：包清单新增
+展示元数据/图标约定，安装与激活新增 `engines.dsh` 兼容性硬门禁，插件管理器动作面扩大并区分
+“立即生效 / 需重启”，shipped `standard` 预设同步漂移。
+
+| 契约面 | 0.2.0-rc.2 | 0.2.1-rc.2 | 破坏性 |
+|---|---|---|---|
+| Host 插件导出 / 工具注册 / volatile | 不变 | 不变 | 无 |
+| 展示元数据（标题/描述/图标） | 无约定，插件面板回退包名/默认图 | `locale/*.json` 的 `meta.title`/`meta.description` + 导出的 `./icon`（或顶层 `icon`） | **新增要求**（缺失仅回退，不阻断） |
+| 版本兼容门禁 | 主要看 bundle 的 DSH peer | `engines.dsh` 优先（命中则单独决定），否则检查全部 `@deepseek-ai/dsh*` peer；**安装与激活都检查** | **新增硬门禁** |
+| 安装/管理 | `install_bundle` / `list_plugins` | 增加 `list_bundles` / `set_bundle` / `set_plugin` / `remove_bundle` / 版本豁免动作；`application` 增加 `restart-required` / `overridden` / `cancelled` | 兼容扩展 |
+| 标准预设行 | 无 time-context / schedule / plugin-market | 增加这些行；`tool-subagent` 去掉 `backgroundMode`；codex/claude-code/ralph 行移除 | **预设需重基线** |
+| 依赖坐标 | cordis 4.0.4 / cosmokit 1.8.5 / schemastery 3.18.4 / dsh 0.2.0-rc.2 | cordis **4.0.5** / cosmokit **1.8.6** / schemastery **3.18.5** / dsh **0.2.1-rc.2** | 范围可兼容 |
+
+### 11.2 展示元数据与图标（Plugins 面板）
+
+0.2.1 的 Plugin Manager / Settings 在**不激活插件**的前提下读取展示信息（`dsh-app-boot` 的
+`readPluginMeta(specifier, parentURL)`）：
+
+- **文本**：从 `<specifier>/locale/en.json` 起读取同目录全部 `<language>.json`；字段为
+  `{ "meta": { "title": ..., "description": ... } }`。英语缺失时标题回退 `package.json` 的 `name`、
+  描述回退 `description`；没有 locale 时标题最终回退完整模块名。
+- **图标**：包根说明符可声明 `package.json` 顶层 `icon`（相对路径，优先级最高），或导出
+  `<specifier>/icon`。SVG / PNG / JPEG / WebP，≤ 256 KiB，必须留在包目录内（绝对路径、URL、
+  越界符号链接都被拒绝）。
+- **必需导出**：`./locale/*.json`、`./icon`；并建议导出 `./package.json`——`readPluginMeta`
+  只在**包根说明符**下读取它（用于 name/description 回退），子路径说明符永远不读。
+- **文件清单**：patch、locale、icon 与全部运行时文件都要在 `files` 里；npm 打包后需核对实际
+  tarball 文件列表（本地目录安装走链接，`files` 不生效）。
+- **注意**：`file:///…` 形式的预设行（本仓库检出内的安装路径）不是包说明符，`barePackageName`
+  直接返回 undefined ⇒ 该行没有包级展示元数据。要显示包标题/图标，行名应使用包名
+  （如 `@nefevcore/abap-adt-dsh-plugin`），或接受行 id/默认图标回退。
+- shipped **optional bundle** 的准入约定（`OPTIONAL_BUNDLES` 注释）：同时声明
+  `dsh.bundle.patch`、`icon` 与 `./locale/*.json`。第三方 bundle 虽不必进入该名单，
+  但同一套元数据是 Plugins 页可读展示的最低要求。
+
+### 11.3 兼容性门禁（engines.dsh / DSH peer）
+
+`dsh-app-boot` 的 `evaluatePluginCompatibility(manifest, exemptions, runtimeVersion)`：
+
+1. 清单有 `engines.dsh` 时**只**看它，忽略 peerDependencies；无 `engines.dsh` 时检查
+   `peerDependencies` 中所有 `@deepseek-ai/dsh` 或 `@deepseek-ai/dsh-*` 的 range。
+2. 匹配使用 `semver.satisfies(runtimeVersion, range, { includePrerelease: true })`：
+   预发布版本参与匹配；空 range / 非法 range 视为不满足；peer 写法为
+   `workspace:^|~|*` 时按“当前 runtime”放行（`engines.dsh` 不接受 workspace 写法）。
+3. 代价：普通行不满足 → 预检直接 `disabled`（日志写明包名/版本/requirements）；bundle 不满足 →
+   `install_bundle` 以 `incompatible-version` 拒绝；激活也被阻断。
+4. 逃生门：`plugin_manager { action: "set_version_exemption", target: "<name>@<version>",
+   runtimeVersion, enabled, acceptRisk: true }` —— 必须对**精确版本对**逐条授予，并且是显式的
+   崩溃/数据丢失风险接受；`list_version_exemptions` 查看当前 runtime 与已授予项。
+5. 实践：插件/bundle 声明 `"engines": { "dsh": "^0.2.1-rc.2" }`（`^0.x.y` 在 0.3 前封闭，
+   预发布也能命中）；**不要**给插件声明一堆 `@deepseek-ai/dsh-*` peer 来“表达”兼容性，
+   它们会和 runtime 的 lockstep 版本硬绑定。
+
+### 11.4 插件管理器（0.2.1 动作面）
+
+`plugin_manager` 工具与 Web Plugins 面板现在共用：
+
+- 动作：`list_plugins`、`list_bundles`、`install_bundle`、`remove_bundle`、`set_plugin`、
+  `set_bundle`、`list_version_exemptions`、`set_version_exemption`。分页参数 `offset` / `limit`
+  （1–100）。
+- `install_bundle`：target 支持 npm 包名/范围、git URL、tarball URL、**绝对本地目录**；返回
+  `application` ∈ `applied | restart-required | overridden | failed | cancelled`，并可能附
+  `restartReason`（`no-hmr` / `package-moved` / `host-module` / `unmanaged-plugin` /
+  `module-comparison`）、`pendingBuilds`、`requirements`、`nextStep`。
+- **权限**：该工具要求 danger-full-access（或逐次审批），审批不改变会话权限模式。
+- **构建脚本**：非交互 pnpm 不执行未知构建脚本；返回 `pendingBuilds` 时，只有用户明确同意后
+  才能传 `approvedBuilds`（名字必须仍然 pending，否则 `stale-approval`）。
+- **重启边界**：安装**新** bundle 可经 HMR 生效；替换已安装包的 JS 代码（`package-moved` /
+  `host-module` / 模块代际）需要重启进程。
+- 对预设安装的意义：`already-installed` / `ambiguous-install` 不是失败（重复安装同一目录会被
+  安全拒绝）；验证应查 `list_bundles` 的 `enabled` 与 `list_plugins` 行的 `fiberPhase: active`。
+
+### 11.5 标准预设漂移（0.2.0 → 0.2.1）
+
+自定义预设若以 shipped `standard` 为基线，需要同步以下差异（本仓库 0.13.0 已同步）：
+
+| 变更 | 行 |
+|---|---|
+| 新增 | `time-context`（`@deepseek-ai/dsh-time-context`，当前时间上下文） |
+| 新增 | `tool-schedule`（`@deepseek-ai/dsh-tool-schedule`，`schedule_*`） |
+| 新增（默认 disabled） | `tool-plugin-market`（`@deepseek-ai/dsh-plugin-market/tools`） |
+| 移除 | `tool-subagent-codex`、`tool-subagent-claude-code`、`tool-ralph` |
+| 配置移除 | `tool-subagent` 的 `backgroundMode`（0.2.1 的 Config 已无此字段；schemastery 保留未知键但不生效） |
+| 文本更新 | `plan-mode` 的 section：`until the user approves your plan through exit_plan_mode` |
+| 文本移除 | `persona` 的 `suffix: Your working directory is {{cwd}}.`（标准预设已不再设置） |
+| 变量注册面 | 仅 `{{provider}}` / `{{model}}`；`{{cwd}}` **不再注册**——自定义 persona 残留它会在首轮组装 `deployment:persona-prefix` 时抛 `unknown prompt variable` |
+
+### 11.6 其他运行时观察
+
+- **system-prompt**：`renderPrompt` 对 sections 做严格的 `{{variable}}` 插值，未注册变量直接抛错
+  （`unknown prompt variable ...; registered variables: ...`）；0.2.1 composition 只注册
+  `provider` / `model`。工作目录改由 `dsh-working-directory` / `time-context` 的运行时上下文提供，
+  所以 persona 里不能再写 `{{cwd}}`。
+
+- **Loader**：`cordis-plugin-loader` 1.0.6 为 HMR 新增 `entry.moduleNamespace`（原始 import
+  结果），不影响 `apply` / 事件 / 配置语义。
+- **agent-preset-registry**：内部改为 “retained revisions + composition inventory”，新增/调整
+  `inspectCompositions`、`serviceForMount` 等；RPC 面出现 `agentPresets/list`、`agentPresets/read`、
+  `agentPresets/select`。预设**声明格式**（`config.id/name/description/order/plugins`）未变。
+- **dsh-tools**：`ToolPresentationMode` 去掉 `'both'`（只剩 `native | ptc`），PTC 相关签名有调整；
+  `ToolDefinition` / `ToolRunContext` / `ToolResultView` 均未变，普通 native 工具（本仓库 32 个
+  `adt_*`）零改动。
+- **schemastery / cosmokit / cordis**：0.2.1 线分别为 3.18.5 / 1.8.6 / 4.0.5；`.volatile()`、
+  `Volatile<T>`、`isVolatile` 的 API 与 0.2.0 线逐字相同（tarball 对比无差异）。
+
+### 11.7 迁移检查清单（0.2.0 → 0.2.1）
+
+1. [ ] 依赖坐标对齐：cordis `^4.0.5`、cosmokit `^1.8.6`、schemastery `^3.18.5`、dsh-tools `^0.2.1-rc.2`
+2. [ ] bundle / 插件包补 `engines.dsh`（建议 `^0.2.1-rc.2`）；不要靠 DSH peer 表达兼容性
+3. [ ] 包补 `locale/en.json` + `locale/zh.json`（`meta.title`/`meta.description`）与 `icon.svg`；
+      `exports` 加 `./package.json`、`./locale/*.json`、`./icon`；`files` 覆盖它们
+4. [ ] 以 shipped `standard` 为基线的预设重新对齐行（见 11.5）；核对每行包名仍存在
+5. [ ] 自检 persona / plan-mode 模板变量：只允许 `{{provider}}` / `{{model}}`；`{{cwd}}` 及自定义
+      变量在 0.2.1 会在首轮组装时报错（本仓库用 `preset.test.ts` 锁定白名单）
+6. [ ] 安装/升级脚本改用 `list_bundles` + `list_plugins`（或 `cordis_inspect_query`）验证；
+      区分 `applied` / `restart-required` / `incompatible-version`；不要擅自授版本豁免
+7. [ ] 全量测试 + 在真实 0.2.1 profile 安装验证（含实际渲染一次 system prompt）
+
+### 11.8 证据索引（0.2.1）
+
+| 结论 | 核验方式 |
+|---|---|
+| 运行时契约未变（普通 native 工具） | dsh-tools 0.2.0-rc.2 vs 0.2.1-rc.2 tarball 的 `lib/types` 逐文件 diff：`ToolDefinition` / `ToolRunContext` / `ToolResultView` 无变化，差异集中在 PTC（`ToolPresentationMode` 去掉 `both`、`createRunCodeTool` 签名、dispatch `meta`） |
+| `readPluginMeta` 的 locale/icon 规则 | `dsh-app-boot` 0.2.1 `lib/index.js` 的 `readPluginMeta` / `dictionariesOf` / `barePackageName` |
+| `engines.dsh` 优先与预发布匹配 | 同上 `evaluatePluginCompatibility` / `unmetRequirements` / `satisfies` |
+| `plugin_manager` 动作、`application` 状态、`pendingBuilds` | `dsh-plugin-manager` 0.2.1 `lib/types/tools.js` + `lib/index.js` |
+| optional bundle 的 icon/locale 约定 | `dsh-app-boot` `OPTIONAL_BUNDLES` 注释 |
+| 标准预设漂移 | `dsh-web-app` 0.2.0-rc.2 vs 0.2.1-rc.2 `presets/standard.patch.yml` diff |
+| `backgroundMode` 已移除 | `dsh-tool-subagent` 0.2.1 `Config` schema 与 README 配置表 |
+| `{{cwd}}` 不再注册 / 未知变量抛错 | `dsh-system-prompt` 0.2.1 `interpolate` + 真实 0.2.1 进程内 `assemble({scope, agent})` → `renderPrompt` 实测（variables 仅 `provider`/`model`） |
+| Loader `moduleNamespace` | `cordis-plugin-loader` 1.0.6 tarball diff |
+| schemastery/cosmokit/cordis 无 API 差异 | 对应版本 tarball 逐文件 diff |
+| 桌面版运行时坐标 | 安装内 `app.asar`：`dsh/package.json` 与 `dsh/node_modules/@deepseek-ai/*/package.json`（0.2.1-rc.2 / cordis 4.0.5 / cosmokit 1.8.6 / schemastery 3.18.5） |
+
+---
+
+## 12. 0.2.2 增补（0.2.1-rc.2 → 0.2.2-rc.1）
+
+> **证据来源**：桌面版 0.2.2-rc.1 安装内 `app.asar`——`dsh/node_modules/@deepseek-ai/dsh-web-app/presets/standard.patch.yml`、
+> `dsh-tool-subagent` / `dsh-tool-subagent-control` 的 `lib/index.js` 与 `package.json` 的 `exports`；以及本仓库预设改造后的行级 diff 实测。
+> **日期**：2026-11-05。
+
+0.2.2 **没有**改动 0.2.1 的运行时插件契约：`apply` / `inject` / `Config`、volatile 配置与
+`loader/volatile-update`、`ctx.tools.register`、声明式预设格式（`config.id/name/description/order/plugins`）均不变。
+变化集中在 shipped `standard` 的组成与两个工具的配置键：
+
+### 12.1 标准预设漂移（0.2.1 → 0.2.2）
+
+| 变更 | 行 |
+|---|---|
+| 配置新增 | `tool-fs` 的 `config.applyPatch: false`（`apply_patch` 工具默认关闭，编辑走 `edit`） |
+| 行移除 | `delegation` 组的 `tool-subagent-list-agents`（`@deepseek-ai/dsh-tool-subagent-control/list-agents`）——0.2.2 把 `list_agents` 注册进 `tool-subagent-control` 主入口；该子路径已不在 `exports`，**保留该行会让预设激活失败** |
+| 配置改名 | `tool-subagent`：`modelSelectionSettings: true` → `modelSelection: true` + `modelDiscovery: true`（后者注册 `list_subagent_models` 工具） |
+| 禁用表达式 | `tool-plugin-manager`：`disabled: true` → `disabled: !!js "!ctx.get('profileContext')"`（只在有 profile 上下文的宿主挂载） |
+| 文本更新 | `plan-mode` section：`the plan itself belongs in exit_plan_mode`（0.2.1 为 `belongs to`） |
+
+### 12.2 迁移检查清单（0.2.1 → 0.2.2）
+
+1. [ ] 删除预设里 `@deepseek-ai/dsh-tool-subagent-control/list-agents` 行（`list_agents` 由 `tool-subagent-control` 自带）
+2. [ ] `tool-subagent` 的 `modelSelectionSettings` 换成 `modelSelection` / `modelDiscovery`
+3. [ ] `tool-fs` 行与 `tool-plugin-manager` 的 `disabled` 与 shipped 模板逐字对齐
+4. [ ] `engines.dsh` 升到 `^0.2.2-rc.1`（bundle 与插件包保持一致）
+5. [ ] 预设测试的基线断言同步（本仓库 `preset.test.ts` 已更新）
+
+### 12.3 证据索引（0.2.2）
+
+| 结论 | 核验方式 |
+|---|---|
+| 标准预设漂移 | 安装内 `app.asar` 的 `dsh/node_modules/@deepseek-ai/dsh-web-app/presets/standard.patch.yml` 与本仓库 `presets/abap-dev/cordis.patch.yml` 的 YAML 行级 diff（仅剩 persona、`skill-filesystem` 剔除与 `abap-adt` 行三处刻意差异） |
+| `list-agents` 子路径已移除 | `dsh-tool-subagent-control` 0.2.2 `package.json` 的 `exports`（仅 `.` / `./src/*` / `./package.json` / `./locale/*.json`）与 `lib/index.js` 的 `registerListAgents` |
+| `modelSelection` / `modelDiscovery` | `dsh-tool-subagent` 0.2.2 `lib/index.js` 的 Config schema（`z.boolean().default(false)`） |
+| 运行时版本坐标 | 安装内 `dsh/package.json`（`@deepseek-ai/dsh-desktop-runtime` 0.2.2-rc.1）与 `node_modules/@deepseek-ai/dsh-web-app/package.json` |

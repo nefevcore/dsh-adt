@@ -24,6 +24,7 @@ import { defineTool } from '../tooldef.js';
 import type { AdtDebugBreakpoint, AdtDebugStepResult } from '@nefevcore/abap-adt-protocol';
 import {
   DESTINATION_PARAM,
+  assertTransportDebugger,
   destinationOf,
   optStr,
   resolveToolObject,
@@ -59,6 +60,7 @@ export function debuggerTools(deps: ToolDeps) {
   return [
     defineTool({
       name: 'adt_debug',
+      access: 'write',
       description:
         'Debug ABAP code live over the standard ADT debugger (SE37-style new debugger, /sap/bc/adt/debugger) — one ' +
         'tool, nine actions. Loop: set the breakpoint FIRST (`setBreakpoint` — external scope, fires for the target user; ' +
@@ -230,6 +232,9 @@ export function debuggerTools(deps: ToolDeps) {
       isConcurrencySafe: () => false,
       execute: async (args, exec) => {
         const entry = await registry.require(destinationOf(args), sessionCwd(exec));
+        // Transport gate (plan §4.6): the debugger needs an HTTP session —
+        // the RFC bridge has none; breakpoints/long-poll would hang.
+        assertTransportDebugger(entry);
         const action = optStr(args.action);
         const user = optStr(args.username)?.toUpperCase();
 

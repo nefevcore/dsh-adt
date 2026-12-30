@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "ABAP Development Tools",
+    "description": "Host adapter for agent-native SAP ABAP development over ADT: search, read, edit, activate, unit test, ATC, transports, execute, debug, and agent-scale batch operations."
+  }
+}

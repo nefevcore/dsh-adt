@@ -1,7 +1,8 @@
 import { AdtClient, type AdtDestination } from '@nefevcore/abap-adt-protocol';
 import { createMockAdtServer } from '@nefevcore/abap-adt-mock';
-import type { DestinationConfig, EffectiveConfig, PluginConfig } from './config.js';
-import { resolvePassword } from './config.js';
+import type { BridgeConfig, DestinationConfig, EffectiveConfig, PluginConfig } from './config.js';
+import { resolvePassword, resolveTransport, validateDestinationTransport } from './config.js';
+import { BridgeManager, type BridgeLogger } from './bridge.js';
 import { AdtPolicy, POLICY_KEYS } from './policy.js';
 import type { PolicyInputs, PolicyKey } from './policy.js';
 import { workspaceConfigDirOf, type HostProfile } from './hostprofile.js';
@@ -13,6 +14,20 @@ export interface RegistryDestination {
   description?: string;
   /** `true` when backed by the in-process mock server. */
   mock: boolean;
+  /**
+   * Transport of this destination: `http` = direct ADT HTTP (ICM);
+   * `bridge` = ADT-over-RFC via `SADT_REST_RFC_ENDPOINT` (managed in-process
+   * bridge or an external bridge URL). Bridge destinations carry the FM
+   * path's structural limits — see `capabilities`.
+   */
+  transport: 'http' | 'bridge';
+  /**
+   * Transport capability gates (docs/rfc-bridge-destination-plan.md §4.6).
+   * `http` destinations keep everything enabled; `bridge` destinations start
+   * with activation and debugger disabled (the FM path has no HTTP session:
+   * activation would be a silent no-op, debugger sessions cannot exist).
+   */
+  capabilities: { activate: boolean; debugger: boolean; asyncRuns: boolean | 'unknown' };
   client: AdtClient;
   /** Effective permission policy of THIS destination (global defaults overlaid
    *  with the destination's `policy:` block); swapped by reload(). */
@@ -55,10 +70,12 @@ function clientCacheKey(
   dest: DestinationConfig,
   inputs: PolicyInputs,
   password: string,
+  resolvedUrl?: string,
 ): string {
   return JSON.stringify({
     n: dest.name,
-    u: dest.url,
+    u: resolvedUrl ?? dest.url,
+    b: dest.bridge,
     d: dest.description,
     c: dest.client,
     l: dest.language,
@@ -98,15 +115,19 @@ export class AdtRegistry {
   private readonly clientCache = new Map<string, RegistryDestination>();
   /** Host profile this registry was created with (storage authority). */
   private readonly hostProfile?: HostProfile;
+  /** Managed in-process bridges (open-rfc), one listener per destination. */
+  private readonly bridges: BridgeManager;
 
   private constructor(
     policy: AdtPolicy,
     private readonly credentialResolver?: CredentialResolver,
     hostProfile?: HostProfile,
+    options: { bridgeManager?: BridgeManager; bridgeLogger?: BridgeLogger } = {},
   ) {
     this.policy = policy;
     this.hostProfile = hostProfile;
     this.workspace = new WorkspaceConfigStore(hostProfile);
+    this.bridges = options.bridgeManager ?? new BridgeManager({ logger: options.bridgeLogger });
   }
 
   /**
@@ -121,9 +142,14 @@ export class AdtRegistry {
   /** Accepts the fully-resolved config from `resolveEffectiveConfig`. */
   static async create(
     config: EffectiveConfig,
-    options: { credentialResolver?: CredentialResolver; hostProfile?: HostProfile } = {},
+    options: {
+      credentialResolver?: CredentialResolver;
+      hostProfile?: HostProfile;
+      bridgeManager?: BridgeManager;
+      bridgeLogger?: BridgeLogger;
+    } = {},
   ): Promise<AdtRegistry> {
-    const registry = new AdtRegistry(AdtPolicy.resolve(config), options.credentialResolver, options.hostProfile);
+    const registry = new AdtRegistry(AdtPolicy.resolve(config), options.credentialResolver, options.hostProfile, options);
     await registry.reload(config);
     return registry;
   }
@@ -176,6 +202,9 @@ export class AdtRegistry {
     for (const dest of config.destinations) {
       await this.add(dest);
     }
+    // Stop managed bridges of destinations that disappeared from the config
+    // (workspace-layer bridges keep their listeners — they resolve per view).
+    await this.bridges.prune(new Set([...config.destinations.map((d) => d.name), 'demo']));
     if (config.defaultDestination) {
       this.defaultName = config.defaultDestination;
     }
@@ -221,6 +250,8 @@ export class AdtRegistry {
         auth: { type: 'basic', username, password },
       },
       mock: true,
+      transport: 'http',
+      capabilities: { activate: true, debugger: true, asyncRuns: true },
       client: new AdtClient({
         name: 'demo',
         url: `http://127.0.0.1:${actualPort}`,
@@ -252,15 +283,42 @@ export class AdtRegistry {
     policyInputs: PolicyInputs,
     useCache: boolean,
   ): Promise<RegistryDestination> {
+    validateDestinationTransport(dest);
     const password = await resolvePassword(dest, this.credentialResolver);
-    const cacheKey = useCache ? clientCacheKey(dest, policyInputs, password) : undefined;
+    // Transport resolution (plan §4.1 — the only place URLs are decided):
+    //   http    → dest.url
+    //   external→ bridge.url (an already-running bridge)
+    //   managed → the in-process bridge listener (loopback, random port)
+    const transportInfo = resolveTransport(dest);
+    let resolvedUrl: string | undefined;
+    let transport: 'http' | 'bridge';
+    if (transportInfo.kind === 'managed') {
+      const bridge = dest.bridge as BridgeConfig;
+      const handle = await this.bridges.ensure(dest.name, bridge, {
+        ashost: bridge.ashost,
+        sysnr: bridge.sysnr || '00',
+        client: dest.client || '000',
+        user: dest.username ?? '',
+        passwd: password,
+        lang: dest.language || 'EN',
+      });
+      resolvedUrl = handle.url;
+      transport = 'bridge';
+    } else {
+      resolvedUrl = transportInfo.url;
+      transport = transportInfo.kind === 'http' ? 'http' : 'bridge';
+    }
+    if (!resolvedUrl) {
+      throw new Error(`[abap-adt] destination "${dest.name}" resolved to no URL (config error)`);
+    }
+    const cacheKey = useCache ? clientCacheKey(dest, policyInputs, password, resolvedUrl) : undefined;
     if (cacheKey !== undefined) {
       const cached = this.clientCache.get(cacheKey);
       if (cached) return cached;
     }
     const adtDest: AdtDestination = {
       name: dest.name,
-      url: dest.url,
+      url: resolvedUrl,
       client: dest.client || '000',
       language: dest.language || 'EN',
       strictSSL: dest.strictSSL,
@@ -273,6 +331,11 @@ export class AdtRegistry {
       config: adtDest,
       description: dest.description,
       mock: false,
+      transport,
+      capabilities:
+        transport === 'bridge'
+          ? { activate: false, debugger: false, asyncRuns: 'unknown' }
+          : { activate: true, debugger: true, asyncRuns: true },
       client: new AdtClient(adtDest),
       // Global defaults overlaid with the destination's own policy block and
       // its environment profile (qa/prd tighten; see policy.ts).
@@ -361,7 +424,17 @@ export class AdtRegistry {
   async pingAll(
     signal?: AbortSignal,
     cwd?: string,
-  ): Promise<Array<{ name: string; description?: string; mock: boolean; ok: boolean; detail: string }>> {
+  ): Promise<
+    Array<{
+      name: string;
+      description?: string;
+      mock: boolean;
+      transport: 'http' | 'bridge';
+      activate: boolean;
+      ok: boolean;
+      detail: string;
+    }>
+  > {
     const results = [];
     const view = await this.viewFor(cwd);
     for (const [name, entry] of view.destinations) {
@@ -371,6 +444,8 @@ export class AdtRegistry {
         name,
         description: entry.description,
         mock: entry.mock,
+        transport: entry.transport,
+        activate: entry.capabilities.activate,
         ok: status.ok,
         detail: status.detail ?? '',
       });
@@ -444,6 +519,7 @@ export class AdtRegistry {
       await this.mockServer.close().catch(() => undefined);
       this.mockServer = undefined;
     }
+    await this.bridges.dispose();
     this.destinations.clear();
     this.clientCache.clear();
     this.workspace.clear();

@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64" role="img" aria-label="ABAP Development">
+  <defs>
+    <linearGradient id="bg" x1="8" y1="6" x2="56" y2="58" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#1e40af"/>
+      <stop offset="1" stop-color="#0891b2"/>
+    </linearGradient>
+  </defs>
+  <rect width="64" height="64" rx="14" fill="url(#bg)"/>
+  <path d="M23 21 11 32l12 11" fill="none" stroke="#e0f2fe" stroke-width="4.2" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M41 21l12 11-12 11" fill="none" stroke="#e0f2fe" stroke-width="4.2" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M36.5 17 27.5 47" fill="none" stroke="#7dd3fc" stroke-width="4.2" stroke-linecap="round"/>
+</svg>

@@ -103,6 +103,59 @@ export declare const ENDPOINTS: {
     readonly atcRuns: (query?: AdtQueryParams) => string;
     /** ATC results. */
     readonly atcResults: (query?: AdtQueryParams) => string;
+    /**
+     * ATC worklist of one run — the finding form that carries quickfixInfo /
+     * checksum attributes (the exemption markerId source; the checkstyle
+     * results form does not carry them).
+     */
+    readonly atcWorklist: (runId: string, query?: AdtQueryParams) => string;
+    /** ATC exemption application form (GET prefill / POST submit; `markerId` = finding quickfixInfo). */
+    readonly atcExemptionsApply: (markerId: string, query?: AdtQueryParams) => string;
+    /** ATC customizing (properties + exemption reasons). */
+    readonly atcCustomizing: (query?: AdtQueryParams) => string;
+    /** System users (Atom feed) — exemption approver candidates. */
+    readonly systemUsers: (query?: AdtQueryParams) => string;
+    /**
+     * Quickfix evaluation: POST with the current source as body, `uri` query
+     * points at the object source incl. `#start=line,column`.
+     */
+    readonly quickfixEvaluation: (query: AdtQueryParams) => string;
+    /**
+     * Repository type structure — the authoritative creatable-object-type
+     * catalog (POST with an EMPTY body returns SEU_ADT_OBJECT_TYPE_DESCRIPTOR
+     * rows incl. URI templates and per-type capabilities).
+     */
+    readonly typeStructure: (query?: AdtQueryParams) => string;
+    /**
+     * Per-type creation-validation endpoints (query params: objname /
+     * description / objtype / packagename; FUGR children add fugrname).
+     * "validate-only" is a separate endpoint per type — the create POST itself
+     * has no dry-run parameter.
+     */
+    readonly validationByType: {
+        readonly CLAS: (query?: AdtQueryParams) => string;
+        readonly INTF: (query?: AdtQueryParams) => string;
+        readonly PROG: (query?: AdtQueryParams) => string;
+        readonly INCL: (query?: AdtQueryParams) => string;
+        readonly FUNC: (query?: AdtQueryParams) => string;
+        readonly FF: (query?: AdtQueryParams) => string;
+        readonly TABL: (query?: AdtQueryParams) => string;
+        readonly STRU: (query?: AdtQueryParams) => string;
+        readonly DOMA: (query?: AdtQueryParams) => string;
+        readonly DTEL: (query?: AdtQueryParams) => string;
+        readonly TTYP: (query?: AdtQueryParams) => string;
+        readonly VIEW: (query?: AdtQueryParams) => string;
+        readonly ENQU: (query?: AdtQueryParams) => string;
+        readonly SHLP: (query?: AdtQueryParams) => string;
+        readonly TYPE: (query?: AdtQueryParams) => string;
+        readonly DDLS: (query?: AdtQueryParams) => string;
+        readonly DCLS: (query?: AdtQueryParams) => string;
+        readonly DDLX: (query?: AdtQueryParams) => string;
+        readonly BDEF: (query?: AdtQueryParams) => string;
+        readonly SRVD: (query?: AdtQueryParams) => string;
+        readonly MSAG: (query?: AdtQueryParams) => string;
+        readonly DEVC: (query?: AdtQueryParams) => string;
+    };
     /** CTO transport requests of the current user / system. */
     readonly transportRequests: (query?: AdtQueryParams) => string;
     /** Type-specific object creation endpoints (POST + `package` query param). */
@@ -162,6 +215,14 @@ export declare const ENDPOINTS: {
     readonly runtimeDumps: (query?: AdtQueryParams) => string;
     /** One runtime dump by id; `view` selects default/summary/formatted. */
     readonly runtimeDump: (dumpId: string, view?: "default" | "summary" | "formatted") => string;
+    /**
+     * Gateway error log feed (Atom, `/sap/bc/adt/gw/errorlog`). Same $-style
+     * filter/paging dialect as the runtime dumps; the user filter attribute is
+     * `username` (NOT `user` as in the dumps feed).
+     */
+    readonly gatewayErrorLog: (query?: AdtQueryParams) => string;
+    /** One gateway error log entry (`errorlog:errorEntry` XML detail). */
+    readonly gatewayErrorLogEntry: (errorType: string, errorId: string) => string;
     /** Execute an ABAP executable program (console output as text/plain). */
     readonly programRun: (programName: string) => string;
     /** Execute an `if_oo_adt_classrun` class (console output as text/plain). */

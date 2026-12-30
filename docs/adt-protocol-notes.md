@@ -31,6 +31,13 @@
 无需 abap-mcp 式的显式 connect() 预热。`quirks.test.ts` 的两个 CSRF 测试锁定该顺序
 （首写必先探针、缓存复用、403 失效后重探重试一次）。
 
+### 被拒登录熔断（客户端行为）
+Basic 认证下**每个请求都是一次登录**：密码失效后，代理的重试循环就是一串失败登录，而 SAP 对此的应答是锁号（`login/fails_to_session_end` 默认 3 次后本次不再允许登录，超过 `login/fails_to_user_lock` 则锁定用户——SAP Help「Parameters for Incorrect Logons」）。`AdtClient` 因此按目的地计数**未能恢复的 401**：
+
+- 只计「请求最终以 401 失败」的次数；任一 2xx 应答把计数清零。有状态会话过期时写请求也会得到 401，那一次由上面的第 4 步在请求内恢复，不计。
+- 连续 **3** 次后，该客户端不再发送任何请求（连 CSRF 探针也不发——探针本身就是一次登录），报 `logon was rejected 3 times in a row — request NOT sent`。
+- 重新武装的唯一途径是一次显式 `ping()`（`adt_ping`，以及 `adt_selfcheck` 末尾的 ping 步骤）：它只清计数、不动 cookie——活动中的调试会话依赖同一个 cookie 罐。
+- `auth: none` 的目的地不计：匿名请求得到的 401 不是失败登录，也没有账号可锁。
 ### 会话头
 - `sap-adt-connection-id: <uuid>` — 所有请求
 - `x-sap-adt-sessiontype: stateful` — 写链（锁定/激活/写入）；7.40 旧系统上会导致锁进会话内存（423），需可关闭
@@ -116,6 +123,7 @@ Accept: application/xml  →  <adtcore:objectReferences><adtcore:objectReference
 - 403 还可能是锁冲突（`ExceptionResourceNoAccess` "currently editing"）——此时不要清会话
 - 412 = ETag 过期（元数据 PUT 后源码需先 GET 刷新再 PUT）
 - 423 = 旧系统上 stateful 会话锁问题
+- **504 ≠「请求没到应用服务器」**：网关只是不再*等*，应用服务器可能已把请求跑完（慢激活正是这种场景）。客户端只对幂等动词（GET/HEAD/PUT/DELETE）重放 504；非幂等请求（POST/PATCH）的 504、连接中断、超时都带 `outcomeUnknown: true` 上报，消息注明 `outcome unknown … read back before retrying`。502/503 与 web dispatcher 的 HTML 错误页仍对所有动词重放（deloitte-kic 实测：确未到应用服务器）
 
 ## 4. 对象类型码（ADT registry）
 

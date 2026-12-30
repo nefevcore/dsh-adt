@@ -69,6 +69,15 @@ import type {
   AdtCdsAssociation,
   AdtCdsAssociationList,
   AdtCdsAssociationNavigation,
+  AdtGatewayErrorSummary,
+  AdtGatewayErrorDetail,
+  AdtAtcWorklistFinding,
+  AdtAtcExemptionProposal,
+  AdtAtcApproverCandidate,
+  AdtQuickfixProposal,
+  AdtQuickfixDelta,
+  AdtCreatableType,
+  AdtValidationResult,
 } from './types.js';
 
 /** Error raised for HTTP-level or protocol-level failures. */
@@ -78,10 +87,28 @@ export class AdtError extends Error {
     readonly status?: number,
     readonly adtMessages: AdtMessage[] = [],
     readonly responseBody?: string,
+    /**
+     * The request left this process and the error cannot prove the
+     * application server did NOT process it: a 504, a transport reset, an
+     * abort or a deadline on a verb whose replay is not safe. Absent (`false`)
+     * means the outcome is known — the system answered, or the request
+     * provably never left. Whoever retries an `outcomeUnknown` failure reads
+     * the object back first: the change may already be there.
+     */
+    readonly outcomeUnknown = false,
   ) {
     super(message);
     this.name = 'AdtError';
   }
+}
+
+/** Message suffix of a failure whose request the system may have run after all. */
+const UNKNOWN_OUTCOME =
+  ' — outcome unknown: the system may still have processed this request; read back before retrying';
+
+/** The error for a request that left without an answer on a verb that must not be replayed. */
+function unknownOutcome(message: string): AdtError {
+  return new AdtError(`${message}${UNKNOWN_OUTCOME}`, undefined, [], undefined, true);
 }
 
 interface AdtRequestOptions {
@@ -240,6 +267,20 @@ export class AdtClient {
   private csrfToken: string | undefined;
   /** Cached "/debugger/stack not available on this release" note (probed once). */
   private stackUnavailable?: string;
+  /**
+   * Requests in a row that ended in a REJECTED LOGON (HTTP 401) with no
+   * authenticated answer in between.
+   *
+   * Basic authentication logs on with every request, so an agent retry loop
+   * against an expired password is a row of failed logons — and SAP answers
+   * those by locking the account (`login/fails_to_user_lock`). At
+   * AUTH_FAILURE_LIMIT the destination stops sending until `ping()` re-arms it.
+   *
+   * Only a 401 the request could not recover from is counted, and any 2xx
+   * resets the count: a stateful session that expired answers 401 on the write
+   * too, and that one is recovered in-place by the session retry.
+   */
+  private authFailures = 0;
   private readonly base: string;
   private readonly fetchImpl: typeof fetch;
   /** Connection identifier sent as `sap-adt-connection-id` on every request. */
@@ -374,6 +415,9 @@ export class AdtClient {
   async request(options: AdtRequestOptions): Promise<AdtResponse> {
     const { method = 'GET', path, body, accept, contentType, headers, noCsrf, raw, timeoutMs, stateful, signal } =
       options;
+    // A destination whose logon was rejected too often sends nothing at all —
+    // before the CSRF probe, which is a logon attempt of its own.
+    if (this.authFailures >= AUTH_FAILURE_LIMIT) throw this.authBlockedError();
     const needsCsrf = !noCsrf && method !== 'GET';
     let csrf = needsCsrf ? await this.ensureCsrfToken(signal) : undefined;
     const uppercasedMethod = method.toUpperCase();
@@ -451,8 +495,13 @@ export class AdtClient {
           response = await this.fetchImpl(this.buildUrl(path), init);
         } catch (cause) {
           cleanup();
+          // The request was handed to the transport and no answer came back.
+          // For a verb whose replay is not safe that is an unknown outcome: the
+          // system may have received and run it.
+          const nonIdempotent = !isIdempotentMethod(uppercasedMethod);
           if (controller.signal.aborted && signal?.aborted) {
-            throw new AdtError(`ADT ${method} ${path} aborted: ${(cause as Error).message ?? cause}`);
+            const message = `ADT ${method} ${path} aborted: ${(cause as Error).message ?? cause}`;
+            throw nonIdempotent ? unknownOutcome(message) : new AdtError(message);
           }
           // A transport reset / dropped connection / slow answer is retried
           // for IDEMPOTENT verbs only — replaying a POST could create the
@@ -462,9 +511,11 @@ export class AdtClient {
             continue;
           }
           if (controller.signal.aborted) {
-            throw new AdtError(`ADT ${method} ${path} timed out after ${timerMs} ms`);
+            const message = `ADT ${method} ${path} timed out after ${timerMs} ms`;
+            throw nonIdempotent ? unknownOutcome(message) : new AdtError(message);
           }
-          throw new AdtError(`ADT request failed: ${(cause as Error).message}`);
+          const message = `ADT request failed: ${(cause as Error).message}`;
+          throw nonIdempotent ? unknownOutcome(message) : new AdtError(message);
         }
 
         this.storeCookies(response.headers);
@@ -480,9 +531,12 @@ export class AdtClient {
             text = '';
           }
           cleanup();
-          // 502/503/504 and the dispatcher's HTML error page mean the request
-          // never reached an app server, so replaying even a POST is safe.
-          if (transient + 1 < maxTransientAttempts && isTransientFailure(response.status, text)) {
+          // 502/503 and the dispatcher's HTML error page mean the request never
+          // reached an app server, so replaying even a POST is safe. A 504 is
+          // the exception: the gateway stopped WAITING for an application server
+          // that may have run the request to its end (a slow activation is
+          // exactly what produces it), so only a replayable verb is resent.
+          if (transient + 1 < maxTransientAttempts && isTransientFailure(response.status, text, uppercasedMethod)) {
             await sleep(transientBackoff(transient), signal);
             continue;
           }
@@ -507,14 +561,22 @@ export class AdtClient {
             sessionRetry = true;
             break;
           }
-          throw new AdtError(
-            `ADT ${method} ${path} -> HTTP ${response.status}${detail ? `: ${detail}` : ''}`,
+          // A non-idempotent verb that got here was sent and answered; a 504
+          // says the gateway gave up on it, not that it was not run.
+          const outcomeUnknown = response.status === 504 && !isIdempotentMethod(uppercasedMethod);
+          const failure = new AdtError(
+            `ADT ${method} ${path} -> HTTP ${response.status}${detail ? `: ${detail}` : ''}` +
+              (outcomeUnknown ? UNKNOWN_OUTCOME : ''),
             response.status,
             messages,
             text,
+            outcomeUnknown,
           );
+          throw response.status === 401 ? this.noteAuthFailure(failure) : failure;
         }
 
+        // An authenticated answer proves the logon works: forget earlier rejections.
+        if (response.ok) this.authFailures = 0;
         // Success body — read inside the timeout window; a body that stalls
         // past `timerMs` (or a session abort) fails the whole request instead
         // of silently returning an empty source.
@@ -568,6 +630,36 @@ export class AdtClient {
   resetSession(): void {
     this.cookies.clear();
     this.csrfToken = undefined;
+  }
+
+  /**
+   * Count one rejected logon and return the error to throw; at the limit the
+   * error says that the destination is now blocked.
+   *
+   * Not counted for a destination that sends no credentials: there a 401 is
+   * the system's answer to an anonymous request, not a failed password, and no
+   * account is at stake.
+   */
+  private noteAuthFailure(failure: AdtError): AdtError {
+    if (this.destination.auth.type === 'none') return failure;
+    this.authFailures += 1;
+    if (this.authFailures < AUTH_FAILURE_LIMIT) return failure;
+    return new AdtError(
+      `${failure.message} — logon rejected ${AUTH_FAILURE_LIMIT} times in a row; no further request is sent to ` +
+        `'${this.destination.name}' until a ping succeeds (repeated failed logons lock the SAP account)`,
+      failure.status,
+      failure.adtMessages,
+      failure.responseBody,
+    );
+  }
+
+  /** The refusal a blocked destination answers instead of sending anything. */
+  private authBlockedError(): AdtError {
+    return new AdtError(
+      `ADT destination '${this.destination.name}': logon was rejected ${AUTH_FAILURE_LIMIT} times in a row — ` +
+        'request NOT sent (repeated failed logons lock the SAP account). Fix the credential, then ping the ' +
+        'destination: that one deliberate probe re-arms it.',
+    );
   }
 
   // ---------------------------------------------------------------------------
@@ -1198,6 +1290,119 @@ export class AdtClient {
     return parseAtcResultBody(res.text, displayId);
   }
 
+  /**
+   * Fetch the ATC WORKLIST of one run — the finding form that carries the
+   * quickfixInfo / checksum attributes the exemption flow needs as markerId
+   * (the checkstyle result of getAtcResult does not carry them).
+   */
+  async getAtcWorklist(
+    displayId: string,
+    options: { signal?: AbortSignal } = {},
+  ): Promise<AdtAtcWorklistFinding[]> {
+    const res = await this.request({
+      path: ENDPOINTS.atcWorklist(displayId, this.baseQuery()),
+      accept: 'application/xml, */*',
+      timeoutMs: 60_000,
+      signal: options.signal,
+    });
+    return parseAtcWorklist(res.text);
+  }
+
+  /**
+   * Prefill an ATC exemption request: GET the exemption proposal the backend
+   * builds for a finding markerId (= the finding's quickfixInfo attribute
+   * from the worklist form). Read-only.
+   */
+  async getAtcExemptionProposal(
+    markerId: string,
+    options: { signal?: AbortSignal } = {},
+  ): Promise<AdtAtcExemptionProposal> {
+    const res = await this.request({
+      path: ENDPOINTS.atcExemptionsApply(markerId, this.baseQuery()),
+      accept: 'application/atc.xmpt.v1+xml, application/atc.xmpt.app.v1+xml, application/xml, */*',
+      timeoutMs: 60_000,
+      signal: options.signal,
+    });
+    return parseAtcExemptionProposal(res.text);
+  }
+
+  /**
+   * Submit an ATC exemption request. The markerId identifies the finding; the
+   * prefilled proposal (from getAtcExemptionProposal) is amended with the
+   * caller's approver / reason / justification / notify and posted back.
+   */
+  async submitAtcExemption(
+    markerId: string,
+    proposalRaw: string,
+    amendments: {
+      approver?: string;
+      reason?: string;
+      justification?: string;
+      notify?: 'never' | 'on_rejection' | 'always';
+      signal?: AbortSignal;
+    },
+  ): Promise<{ severity?: string; message?: string }> {
+    let body = proposalRaw;
+    if (amendments.approver) body = replaceFirstTagText(body, 'approver', amendments.approver);
+    if (amendments.reason) body = replaceFirstTagText(body, 'reason', amendments.reason);
+    if (amendments.justification) body = replaceFirstTagText(body, 'justification', amendments.justification);
+    if (amendments.notify) body = replaceFirstTagText(body, 'notify', amendments.notify);
+    const res = await this.request({
+      method: 'POST',
+      path: ENDPOINTS.atcExemptionsApply(markerId, this.baseQuery()),
+      body,
+      contentType: 'application/atc.xmptprop.v1+xml',
+      accept: 'application/atc.xmpt.v1+xml, application/atc.xmpt.app.v1+xml, application/xml, */*',
+      stateful: true,
+      timeoutMs: 60_000,
+      signal: amendments.signal,
+    });
+    return parseAtcStatus(res.text);
+  }
+
+  /**
+   * ATC customizing: exemption reasons and whether a justification is
+   * mandatory — the metadata an agent needs before submitting an exemption.
+   */
+  async getAtcCustomizing(
+    options: { signal?: AbortSignal } = {},
+  ): Promise<{ reasons: Array<{ id?: string; title?: string; justificationMandatory?: boolean }>; properties: Record<string, string> }> {
+    const res = await this.request({
+      path: ENDPOINTS.atcCustomizing(this.baseQuery()),
+      accept: 'application/vnd.sap.atc.customizing-v1+xml, application/xml, */*',
+      timeoutMs: 60_000,
+      signal: options.signal,
+    });
+    return parseAtcCustomizing(res.text);
+  }
+
+  /**
+   * Exemption approver candidates — the system users feed (Atom). Names feed
+   * the `approver` field of an exemption request.
+   */
+  async listAtcApproverCandidates(
+    options: { signal?: AbortSignal } = {},
+  ): Promise<AdtAtcApproverCandidate[]> {
+    const res = await this.request({
+      path: ENDPOINTS.systemUsers(this.baseQuery()),
+      accept: 'application/atom+xml;type=feed, application/xml, */*',
+      timeoutMs: 60_000,
+      signal: options.signal,
+    });
+    const root = tryParseXml(res.text);
+    if (!root) return [];
+    const candidates: AdtAtcApproverCandidate[] = [];
+    for (const entry of children(root, 'entry')) {
+      const name = childText(entry, 'id') ?? childText(entry, 'title');
+      // The feed carries user ids as urn-style ids — keep the plain tail.
+      const plain = name ? name.replace(/^urn:[^:]*:/, '').replace(/^uuid:/, '') : undefined;
+      const title = childText(entry, 'title');
+      if (plain && plain !== title) candidates.push({ name: plain, title });
+      else if (plain) candidates.push({ name: plain });
+    }
+    return candidates;
+  }
+
   // ---------------------------------------------------------------------------
   // Transports
   // ---------------------------------------------------------------------------
@@ -1303,27 +1508,46 @@ export class AdtClient {
     // Object-level endpoint: tolerate source-form URIs (…/source/main) —
     // appending to them used to produce …/source/main/source/main/versions → 404.
     const uri = objectBaseUri(objectUri);
-    const res = await this.request({
-      path: `${uri}/source/main/versions${toQuery(this.baseQuery())}`,
-      accept: 'application/atom+xml;type=feed',
-      signal: options.signal,
-    });
-    const root = parseXml(res.text);
-    const versions: AdtObjectVersion[] = [];
-    for (const entry of children(root, 'entry')) {
-      const author = child(entry, 'author');
-      const transportLink = children(entry, 'link').find((l) => attr(l, 'rel') === TRANSPORT_REQUEST_REL);
-      versions.push({
-        versionId: childText(entry, 'id') ?? '',
-        author: (author ? childText(author, 'name') : undefined) || undefined,
-        updatedAt: childText(entry, 'updated') || undefined,
-        title: childText(entry, 'title') || undefined,
-        contentUri: attr(child(entry, 'content') ?? entry, 'src') || undefined,
-        transportRequest: transportLink ? attr(transportLink, 'name') || undefined : undefined,
-        transportDescription: transportLink ? attr(transportLink, 'title') || undefined : undefined,
+    const parse = (xml: string): AdtObjectVersion[] => {
+      const root = parseXml(xml);
+      const versions: AdtObjectVersion[] = [];
+      for (const entry of children(root, 'entry')) {
+        const author = child(entry, 'author');
+        const transportLink = children(entry, 'link').find((l) => attr(l, 'rel') === TRANSPORT_REQUEST_REL);
+        versions.push({
+          versionId: childText(entry, 'id') ?? '',
+          author: (author ? childText(author, 'name') : undefined) || undefined,
+          updatedAt: childText(entry, 'updated') || undefined,
+          title: childText(entry, 'title') || undefined,
+          contentUri: attr(child(entry, 'content') ?? entry, 'src') || undefined,
+          transportRequest: transportLink ? attr(transportLink, 'name') || undefined : undefined,
+          transportDescription: transportLink ? attr(transportLink, 'title') || undefined : undefined,
+        });
+      }
+      return versions;
+    };
+    let res;
+    try {
+      res = await this.request({
+        path: `${uri}/source/main/versions${toQuery(this.baseQuery())}`,
+        accept: 'application/atom+xml;type=feed',
+        signal: options.signal,
       });
+    } catch (error) {
+      // DDIC source families (DDLS/DCLS/…) hang their versions feed on the
+      // object ROOT (…/versions), not on …/source/main/versions (arc-mcp
+      // design-doc evidence, a4h + S4HANA2023) — retry that form on 404.
+      if (error instanceof AdtError && (error.status === 404 || error.status === 405) && !options.signal?.aborted) {
+        res = await this.request({
+          path: `${uri}/versions${toQuery(this.baseQuery())}`,
+          accept: 'application/atom+xml;type=feed',
+          signal: options.signal,
+        });
+      } else {
+        throw error;
+      }
     }
-    return versions;
+    return parse(res.text);
   }
 
   // ---------------------------------------------------------------------------
@@ -1941,6 +2165,202 @@ export class AdtClient {
   }
 
   // ---------------------------------------------------------------------------
+  // Gateway error log (/sap/bc/adt/gw/errorlog)
+  // ---------------------------------------------------------------------------
+
+  /**
+   * List gateway error log entries (the Atom feed). Same $-style filter
+   * dialect as the dumps feed, but the user filter attribute is `username`.
+   */
+  async listGatewayErrors(
+    options: {
+      user?: string;
+      from?: string;
+      to?: string;
+      top?: number;
+      skip?: number;
+      signal?: AbortSignal;
+    } = {},
+  ): Promise<AdtGatewayErrorSummary[]> {
+    // Same fail-closed charset gate as listDumps — the username is
+    // interpolated into the $query predicate.
+    const user = options.user?.trim();
+    if (user && !/^[A-Za-z0-9_.-]+$/.test(user)) {
+      throw new AdtError(`ADT: refusing to build a gateway-errorlog $query filter for user '${user}' — unexpected characters`);
+    }
+    const query = user ? `and( equals( username, ${user} ) )` : undefined;
+    const params = this.baseQuery({
+      ...(query ? { $query: query } : {}),
+      ...(options.from ? { from: options.from } : {}),
+      ...(options.to ? { to: options.to } : {}),
+      ...(options.top !== undefined ? { $top: options.top } : {}),
+      ...(options.skip !== undefined ? { $skip: options.skip } : {}),
+    });
+    const res = await this.request({
+      path: ENDPOINTS.gatewayErrorLog(params),
+      accept: 'application/atom+xml;type=feed',
+      timeoutMs: 60_000,
+      signal: options.signal,
+    });
+    return parseGatewayErrorsFeed(res.text);
+  }
+
+  /** Read one gateway error log entry in full (call stack, source, exceptions). */
+  async getGatewayError(
+    errorType: string,
+    transactionId: string,
+    options: { signal?: AbortSignal } = {},
+  ): Promise<AdtGatewayErrorDetail> {
+    const type = errorType.trim();
+    const id = transactionId.trim();
+    if (!type || !id) throw new AdtError('ADT: gateway error lookup needs both the error type and the transaction id');
+    const res = await this.request({
+      path: ENDPOINTS.gatewayErrorLogEntry(type, id),
+      accept: 'application/xml, */*',
+      timeoutMs: 60_000,
+      signal: options.signal,
+    });
+    return parseGatewayErrorDetail(res.text);
+  }
+
+  // ---------------------------------------------------------------------------
+  // Quickfixes (the ADT quickfix service)
+  // ---------------------------------------------------------------------------
+
+  /**
+   * Quickfix Step A — evaluate which quickfixes the backend offers at a
+   * source position. `uri` is the object's source URI (…/source/main);
+   * `line`/`column` are 1-based. The CURRENT source is the request body.
+   */
+  async evaluateQuickfixes(
+    uri: string,
+    line: number,
+    column: number,
+    source: string,
+    options: { signal?: AbortSignal } = {},
+  ): Promise<AdtQuickfixProposal[]> {
+    const sourceUri = uri.endsWith('/source/main') ? uri : `${uri}/source/main`;
+    // REAL-SYSTEM EVIDENCE (deloitte-kic S4C): the anchor goes into the
+    // query RAW (toQuery percent-encodes it once) — pre-encoding here made
+    // %2F become %252F on the wire and the backend answered 500
+    // "No URI-Mapping defined for URI".
+    const anchor = `${sourceUri}#start=${line},${column}`;
+    const res = await this.request({
+      method: 'POST',
+      path: ENDPOINTS.quickfixEvaluation({ uri: anchor }),
+      body: source,
+      contentType: 'text/plain; charset=utf-8',
+      accept: 'application/xml, */*',
+      stateful: true,
+      timeoutMs: 60_000,
+      signal: options.signal,
+    });
+    return parseQuickfixEvaluation(res.text);
+  }
+
+  /**
+   * Quickfix Step B — apply one proposal: returns text-replacement deltas the
+   * CALLER applies locally and then saves (the service never writes). The
+   * proposal handle and userContent come from {@link evaluateQuickfixes}.
+   */
+  async applyQuickfix(
+    proposal: AdtQuickfixProposal,
+    objectUri: string,
+    line: number,
+    column: number,
+    source: string,
+    options: { signal?: AbortSignal } = {},
+  ): Promise<AdtQuickfixDelta[]> {
+    const sourceUri = objectUri.endsWith('/source/main') ? objectUri : `${objectUri}/source/main`;
+    const body =
+      `<?xml version="1.0" encoding="UTF-8"?>\n` +
+      `<quickfixes:proposalRequest xmlns:quickfixes="http://www.sap.com/adt/quickfixes" ` +
+      `xmlns:adtcore="http://www.sap.com/adt/core">\n` +
+      `  <input>\n` +
+      `    <content>${escapeXml(source)}</content>\n` +
+      `    <adtcore:objectReference adtcore:uri="${escapeXml(`${sourceUri}#start=${line},${column}`)}"/>\n` +
+      `  </input>\n` +
+      `  <userContent>${escapeXml(proposal.userContent ?? '')}</userContent>\n` +
+      `</quickfixes:proposalRequest>`;
+    // The proposal handle is an ADT path (…/sap/bc/adt/quickfixes/…) —
+    // request() wants it exactly like that (ENDPOINTS paths carry the base
+    // too); stripping the base here turned every apply into a 404 on the
+    // real system. Absolute URLs (some backends) reduce to their pathname.
+    const handle = proposal.uri.startsWith('http')
+      ? new URL(proposal.uri).pathname
+      : proposal.uri.startsWith('/') ? proposal.uri : `/sap/bc/adt/${proposal.uri}`;
+    const res = await this.request({
+      method: 'POST',
+      path: handle,
+      body,
+      contentType: 'application/vnd.sap.adt.quickfixes.proposalrequest.v1+xml',
+      accept: 'application/xml, */*',
+      stateful: true,
+      timeoutMs: 60_000,
+      signal: options.signal,
+    });
+    return parseQuickfixDeltas(res.text);
+  }
+
+  // ---------------------------------------------------------------------------
+  // Creatable object types + creation validation
+  // ---------------------------------------------------------------------------
+
+  /**
+   * The authoritative creatable-object-type catalog of this backend
+   * (POST /repository/typestructure with an empty body).
+   */
+  async listCreatableTypes(options: { signal?: AbortSignal } = {}): Promise<AdtCreatableType[]> {
+    const res = await this.request({
+      method: 'POST',
+      path: ENDPOINTS.typeStructure(this.baseQuery()),
+      body: '',
+      contentType: 'application/xml',
+      accept: 'application/xml, */*',
+      stateful: true,
+      timeoutMs: 60_000,
+      signal: options.signal,
+    });
+    return parseTypeStructure(res.text);
+  }
+
+  /**
+   * Validate an object creation BEFORE writing (the per-type `…/validation`
+   * endpoints; query-param form). Returns the backend severity/message.
+   */
+  async validateCreation(
+    type: string,
+    name: string,
+    options: { description?: string; packageName?: string; parentName?: string; signal?: AbortSignal } = {},
+  ): Promise<AdtValidationResult> {
+    const endpoint =
+      ENDPOINTS.validationByType[type as keyof typeof ENDPOINTS.validationByType] ??
+      ENDPOINTS.validationByType.CLAS;
+    const params = this.baseQuery({
+      objname: name,
+      ...(options.description ? { description: options.description } : {}),
+      // REAL-SYSTEM EVIDENCE (deloitte-kic S4C): objtype is the FULL ADT
+      // form (`PROG/P`, not `PROG`) and packagename is mandatory ("Parameter
+      // packagename could not be found" when omitted) — default to $TMP like
+      // the ADT wizards do for local objects.
+      objtype: type,
+      packagename: options.packageName ?? '$TMP',
+      ...(options.parentName ? { fugrname: options.parentName } : {}),
+    });
+    const res = await this.request({
+      method: 'POST',
+      path: endpoint(params),
+      body: '',
+      contentType: 'application/xml',
+      accept: 'application/xml, */*',
+      stateful: true,
+      timeoutMs: 60_000,
+      signal: options.signal,
+    });
+    return parseValidationResult(res.text);
+  }
+
+  // ---------------------------------------------------------------------------
   // Program / class execution
   // ---------------------------------------------------------------------------
 
@@ -2503,8 +2923,14 @@ export class AdtClient {
     return existingQuery ? `${normalized}?${existingQuery}&${extra}` : `${normalized}?${extra}`;
   }
 
-  /** Lightweight reachability + auth probe. */
+  /**
+   * Lightweight reachability + auth probe — and the one way to re-arm the
+   * logon breaker (see `authFailures`): a ping is a deliberate act and costs
+   * exactly one logon attempt. It resets nothing else on purpose: a live debug
+   * session rides this client's cookie jar.
+   */
   async ping(options: { signal?: AbortSignal } = {}): Promise<{ ok: boolean; status?: number; detail?: string }> {
+    this.authFailures = 0;
     try {
       const discovery = await this.discover({ signal: options.signal });
       // Usage report 2.1: a 0-service discovery reads like a broken connection
@@ -2574,6 +3000,18 @@ function csrfRequired(status: number, headerHint: boolean, bodyHint: boolean): b
 const TRANSIENT_ATTEMPTS = 3;
 const TRANSIENT_BACKOFF_MS = [250, 1200];
 
+/**
+ * Rejected logons in a row after which a destination stops sending.
+ *
+ * Three is deliberate. SAP's own default for the failed attempts it tolerates
+ * is 3 (`login/fails_to_session_end`), and the lock threshold
+ * (`login/fails_to_user_lock`) is system-specific with SAP locking the user
+ * once it is EXCEEDED — so a fourth attempt is the first one a system with the
+ * smallest settings cannot absorb, and it is the one an unattended retry loop
+ * used to produce.
+ */
+const AUTH_FAILURE_LIMIT = 3;
+
 /** Idempotent verbs may be replayed even after a TRANSPORT failure. */
 function isIdempotentMethod(method: string): boolean {
   return method === 'GET' || method === 'HEAD' || method === 'PUT' || method === 'DELETE';
@@ -2584,8 +3022,12 @@ function transientBackoff(attempt: number): number {
 }
 
 /** Does this error response look like an SAP gateway that never routed us? */
-function isTransientFailure(status: number, body: string): boolean {
-  if (status === 502 || status === 503 || status === 504) return true;
+function isTransientFailure(status: number, body: string, method: string): boolean {
+  // 504 is the exception to "never routed us": the gateway gave up WAITING for
+  // an application server that may have run the request to its end — a slow
+  // activation is exactly what produces it. Only a replayable verb is resent.
+  if (status === 504) return isIdempotentMethod(method);
+  if (status === 502 || status === 503) return true;
   // The ICM / web dispatcher serves an HTML page when a service is not
   // routable ("Service cannot be reached", "Service Not Available") — often
   // with 404/500. ADT answers are always XML/plain text, so an HTML body on
@@ -3821,8 +4263,370 @@ function parseTransport(el: XmlNode): AdtTransport {
   };
 }
 
-// --- Runtime dumps (Atom feed) ----------------------------------------------
+// --- ATC worklist / exemptions / quickfixes / typestructure parsers ----------
 
+/**
+ * Parse the ATC worklist document (atc:worklist NS, namespace-stripped local
+ * names): objects → findings; the finding attributes carry quickfixInfo +
+ * checksum — the markerId source of the exemption flow.
+ */
+function parseAtcWorklist(xml: string): AdtAtcWorklistFinding[] {
+  const root = tryParseXml(xml);
+  if (!root) return [];
+  const findings: AdtAtcWorklistFinding[] = [];
+  const walk = (node: XmlNode): void => {
+    for (const c of node.children) {
+      if (c.name === 'finding') {
+        findings.push({
+          quickfixInfo: attr(c, 'quickfixInfo'),
+          checksum: attr(c, 'checksum'),
+          checkId: attr(c, 'checkId') ?? attr(c, 'check'),
+          checkTitle: attr(c, 'checkTitle'),
+          priority: attr(c, 'priority'),
+          objectName: attr(c, 'objectName'),
+          objectType: attr(c, 'objectType'),
+          uri: attr(c, 'uri'),
+          message: c.text || childText(c, 'message'),
+        });
+      } else {
+        walk(c);
+      }
+    }
+  };
+  walk(root);
+  return findings;
+}
+
+/** Parse the prefilled exemption proposal (GET /atc/exemptions/apply). */
+function parseAtcExemptionProposal(xml: string): AdtAtcExemptionProposal {
+  const root = tryParseXml(xml);
+  const proposal: AdtAtcExemptionProposal = { raw: xml };
+  if (!root) return proposal;
+  const finding = findElement(root, 'finding');
+  if (finding) {
+    proposal.finding = {
+      checkId: attr(finding, 'checkId') ?? attr(finding, 'check'),
+      checkTitle: attr(finding, 'checkTitle'),
+      priority: attr(finding, 'priority'),
+      checksum: attr(finding, 'checksum'),
+      quickfixInfo: attr(finding, 'quickfixInfo'),
+    };
+  }
+  const pkg = findElement(root, 'package');
+  if (pkg) proposal.package = pkg.text || attr(pkg, 'name');
+  const approver = findElement(root, 'approver');
+  if (approver) proposal.approver = approver.text || attr(approver, 'name');
+  const reason = findElement(root, 'reason');
+  if (reason) proposal.reason = reason.text || attr(reason, 'id');
+  const restriction = findElement(root, 'restriction');
+  if (restriction) {
+    const thisFinding = findElement(restriction, 'thisFinding');
+    const range = findElement(restriction, 'rangeOfFindings');
+    proposal.restriction = {
+      thisFindingEnabled: thisFinding ? attr(thisFinding, 'enabled') === 'true' : undefined,
+      rangeOfFindingsEnabled: range ? attr(range, 'enabled') === 'true' : undefined,
+      restrictByObject: childText(findElement(restriction, 'restrictByObject') ?? restriction, 'object'),
+      restrictByPackage: childText(findElement(restriction, 'restrictByPackage') ?? restriction, 'package'),
+      restrictByCheck: childText(findElement(restriction, 'restrictByCheck') ?? restriction, 'check'),
+    };
+  }
+  return proposal;
+}
+
+/** Parse the submit response's `<status type message>` element. */
+function parseAtcStatus(xml: string): { severity?: string; message?: string } {
+  const root = tryParseXml(xml);
+  if (!root) return {};
+  const status = findElement(root, 'status') ?? root;
+  return { severity: attr(status, 'type') ?? undefined, message: attr(status, 'message') ?? status.text ?? undefined };
+}
+
+/** Parse ATC customizing (properties + exemption reasons). */
+function parseAtcCustomizing(
+  xml: string,
+): { reasons: Array<{ id?: string; title?: string; justificationMandatory?: boolean }>; properties: Record<string, string> } {
+  const root = tryParseXml(xml);
+  const out = { reasons: [] as Array<{ id?: string; title?: string; justificationMandatory?: boolean }>, properties: {} as Record<string, string> };
+  if (!root) return out;
+  const walk = (node: XmlNode): void => {
+    for (const c of node.children) {
+      if (c.name === 'property' || c.name === 'properties') {
+        const key = attr(c, 'key') ?? attr(c, 'name');
+        const value = attr(c, 'value') ?? c.text;
+        if (key && value !== undefined) out.properties[key] = value;
+      }
+      if (c.name === 'reason' || c.name === 'exemptionReason') {
+        out.reasons.push({
+          id: attr(c, 'id') ?? attr(c, 'key') ?? (c.text || undefined),
+          title: attr(c, 'title') ?? attr(c, 'name') ?? undefined,
+          justificationMandatory: attr(c, 'justificationMandatory') === 'true' || attr(c, 'justificationMandatory') === 'X',
+        });
+      }
+      walk(c);
+    }
+  };
+  walk(root);
+  return out;
+}
+
+/** Decode the minimal HTML entities quickfix userContent/description carries. */
+function decodeEntities(value: string): string {
+  return value
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;|&apos;/g, "'")
+    .replace(/&amp;/g, '&');
+}
+
+/**
+ * Parse the quickfix evaluation response (`qf:evaluationResults`): each
+ * evaluationResult carries an adtcore:objectReference whose URI is the apply
+ * handle plus a userContent echo block.
+ */
+function parseQuickfixEvaluation(xml: string): AdtQuickfixProposal[] {
+  const root = tryParseXml(xml);
+  if (!root) return [];
+  const proposals: AdtQuickfixProposal[] = [];
+  const walk = (node: XmlNode): void => {
+    for (const c of node.children) {
+      // Proposals are carried by objectReference elements whose URI lives
+      // under /quickfixes; the recursion reaches them wherever they nest
+      // (evaluationResult → objectReference), so no container branch is
+      // needed (a container branch double-counted every proposal).
+      if (c.name === 'objectReference') {
+        const uri = attr(c, 'uri');
+        if (uri && uri.includes('/quickfixes')) {
+          const parent = node.name === 'evaluationResult' ? node : c;
+          const userContent = findElement(parent, 'userContent') ?? findElement(parent, 'content');
+          proposals.push({
+            uri,
+            name: attr(c, 'name') ?? undefined,
+            description: decodeEntities(attr(c, 'description') ?? ''),
+            userContent: userContent?.text,
+          });
+        }
+      } else {
+        walk(c);
+      }
+    }
+  };
+  walk(root);
+  return proposals;
+}
+
+/**
+ * Parse the quickfix apply result (`qf:proposalResult` → deltas → units):
+ * each unit is an objectReference with a `uri="…#start=l,c;end=l,c"` fragment
+ * plus a `<content>` replacement.
+ */
+function parseQuickfixDeltas(xml: string): AdtQuickfixDelta[] {
+  const root = tryParseXml(xml);
+  if (!root) return [];
+  const deltas: AdtQuickfixDelta[] = [];
+  const walk = (node: XmlNode): void => {
+    for (const c of node.children) {
+      if (c.name === 'unit') {
+        const ref = findElement(c, 'objectReference');
+        const content = findElement(c, 'content');
+        const uri = ref ? attr(ref, 'uri') : undefined;
+        // Fragment form: <path>#start=3,7;end=4,12 (split on the LAST # so a
+        // path containing # cannot confuse the split).
+        let start: string | undefined;
+        let end: string | undefined;
+        let base: string | undefined;
+        if (uri) {
+          const hash = uri.lastIndexOf('#');
+          base = hash >= 0 ? uri.slice(0, hash) : uri;
+          const fragment = hash >= 0 ? uri.slice(hash + 1) : '';
+          const m = /start=([\d,]+)(?:;end=([\d,]+))?/.exec(fragment);
+          if (m) {
+            start = m[1];
+            end = m[2];
+          }
+        }
+        deltas.push({
+          uri: base || undefined,
+          start,
+          end,
+          content: content ? decodeEntities(content.text) : '',
+        });
+      } else {
+        walk(c);
+      }
+    }
+  };
+  walk(root);
+  return deltas;
+}
+
+/** Parse the repository typestructure (SEU_ADT_OBJECT_TYPE_DESCRIPTOR rows). */
+function parseTypeStructure(xml: string): AdtCreatableType[] {
+  const root = tryParseXml(xml);
+  if (!root) return [];
+  const types: AdtCreatableType[] = [];
+  const walk = (node: XmlNode): void => {
+    for (const c of node.children) {
+      if (c.name === 'SEU_ADT_OBJECT_TYPE_DESCRIPTOR') {
+        const descriptor: AdtCreatableType = {
+          objectType: childText(c, 'OBJECT_TYPE') ?? '',
+          label: childText(c, 'OBJECT_TYPE_LABEL'),
+          category: childText(c, 'CATEGORY'),
+          nameMaxLength: toInt(childText(c, 'OBJNAME_MAXLENGTH')),
+          parentObjectType: childText(c, 'PARENT_OBJECT_TYPE'),
+          uriTemplate: childText(c, 'URI_TEMPLATE'),
+        };
+        const capabilities = findElement(c, 'CAPABILITIES');
+        if (capabilities) {
+          descriptor.capabilities = children(capabilities, 'SEU_ACTION').map((a) => a.text || attr(a, 'id') || '').filter(Boolean);
+        }
+        if (descriptor.objectType) types.push(descriptor);
+      } else {
+        walk(c);
+      }
+    }
+  };
+  walk(root);
+  return types;
+}
+
+/** Parse a per-type creation validation result.
+ *
+ * REAL-SYSTEM EVIDENCE (deloitte-kic S4C): the success body carries no
+ * SEVERITY — only `<CHECK_RESULT>X</CHECK_RESULT>` (X/S = accepted); the
+ * failure form is an `exc:exception` envelope (thrown by request()) or an
+ * ERROR severity. Both shapes are tolerated.
+ */
+function parseValidationResult(xml: string): AdtValidationResult {
+  const root = tryParseXml(xml);
+  if (!root) return { shortText: xml.slice(0, 500) };
+  const data = findElement(root, 'DATA') ?? root;
+  const checkResult = childText(data, 'CHECK_RESULT');
+  const severity = childText(data, 'SEVERITY');
+  return {
+    severity: severity ?? checkResult ?? undefined,
+    shortText: childText(data, 'SHORT_TEXT') ?? undefined,
+    ok: severity ? severity !== 'ERROR' && severity !== 'E' : checkResult ? checkResult !== 'E' : undefined,
+  };
+}
+
+/** Replace the text content of the FIRST element with the given local name (submit amendments). */
+function replaceFirstTagText(xml: string, tag: string, newText: string): string {
+  const re = new RegExp(`(<[\\w.-]*:?${tag}(?:\\s[^>]*)?>)([\\s\\S]*?)(<\\/[\\w.-]*:?${tag}>)`);
+  if (re.test(xml)) return xml.replace(re, (_m, open, _old, close) => `${open}${escapeXml(newText)}${close}`);
+  // No such element — inject one right after the opening root tag.
+  const rootOpen = /<([\w.-]+:?[A-Za-z0-9_-]*)(\s[^>]*)?>/.exec(xml);
+  if (rootOpen) {
+    const at = (rootOpen.index ?? 0) + rootOpen[0].length;
+    return `${xml.slice(0, at)}\n  <${tag}>${escapeXml(newText)}</${tag}>${xml.slice(at)}`;
+  }
+  return xml;
+}
+
+// --- Gateway error log (Atom feed + errorEntry XML) -------------------------
+
+/** Parse the gateway error log Atom feed into summaries. */
+function parseGatewayErrorsFeed(xml: string): AdtGatewayErrorSummary[] {
+  const root = tryParseXml(xml);
+  if (!root) return [];
+  const errors: AdtGatewayErrorSummary[] = [];
+  for (const entry of children(root, 'entry')) {
+    const type = children(entry, 'category').map((c) => attr(c, 'term') ?? c.text).find(Boolean) ?? '';
+    const transactionId = childText(entry, 'id') ?? '';
+    if (!type || !transactionId) continue;
+    errors.push({
+      type,
+      shortText: childText(entry, 'title') ?? '',
+      transactionId,
+      package: childText(entry, 'package') || undefined,
+      applicationComponent: childText(entry, 'applicationComponent') || undefined,
+      dateTime: childText(entry, 'updated') || undefined,
+      user: childText(child(entry, 'author') ?? entry, 'name') || undefined,
+      client: childText(entry, 'client') || undefined,
+      requestKind: childText(entry, 'requestKind') || undefined,
+    });
+  }
+  return errors;
+}
+
+/**
+ * Tolerant `errorlog:errorEntry` parser (namespace-stripped local names).
+ * Mirrors the shape verified against the community client: shortText /
+ * transactionId / serviceInfo attributes / errorContext / sourceCode / callStack.
+ */
+function parseGatewayErrorDetail(xml: string): AdtGatewayErrorDetail {
+  const root = tryParseXml(xml);
+  if (!root) {
+    return { type: '', transactionId: '', shortText: xml.slice(0, 2000), exceptions: [], sourceLines: [], callStack: [] };
+  }
+  // The root may be the entry itself or a wrapper; find the first element
+  // whose local name is `errorEntry` (fall back to the root).
+  const entry = root.name === 'errorEntry' ? root : findElement(root, 'errorEntry') ?? root;
+  const errorContext = child(entry, 'errorContext');
+  const sourceCode = child(entry, 'sourceCode');
+  const serviceInfo = child(entry, 'serviceInfo');
+  const exceptionNodes =
+    children(errorContext ? child(errorContext, 'exceptions') ?? errorContext : entry, 'exception');
+  return {
+    type: attr(entry, 'type') ?? childText(entry, 'type') ?? '',
+    transactionId: childText(entry, 'transactionId') ?? attr(entry, 'transactionId') ?? '',
+    shortText: childText(entry, 'shortText') ?? childText(entry, 'title') ?? '',
+    package: childText(entry, 'package') || undefined,
+    applicationComponent: childText(entry, 'applicationComponent') || undefined,
+    dateTime: childText(entry, 'dateTime') || undefined,
+    user: childText(entry, 'username') || undefined,
+    client: childText(entry, 'client') || undefined,
+    requestKind: childText(entry, 'requestKind') || undefined,
+    serviceInfo: serviceInfo
+      ? {
+          namespace: attr(serviceInfo, 'namespace'),
+          serviceName: attr(serviceInfo, 'serviceName'),
+          serviceVersion: attr(serviceInfo, 'serviceVersion'),
+          groupId: attr(serviceInfo, 'groupId'),
+          serviceRepository: attr(serviceInfo, 'serviceRepository'),
+          destination: attr(serviceInfo, 'destination'),
+        }
+      : undefined,
+    errorInfo: childText(errorContext ?? entry, 'errorInfo') || undefined,
+    exceptions: exceptionNodes.map((ex) => ({
+      type: attr(ex, 'type'),
+      text: ex.text || undefined,
+      raiseLocation: attr(ex, 'raiseLocation'),
+    })),
+    sourceLines: children(sourceCode ?? entry, 'line').map((l) => ({
+      number: toInt(attr(l, 'number')),
+      content: l.text,
+      isError: attr(l, 'isError') === 'true',
+    })),
+    errorLine: toInt(attr(sourceCode ?? entry, 'errorLine')),
+    callStack: children(child(entry, 'callStack') ?? entry, 'entry').map((e) => ({
+      number: toInt(attr(e, 'number')),
+      event: attr(e, 'event'),
+      program: attr(e, 'program'),
+      name: attr(e, 'name'),
+      line: toInt(attr(e, 'line')),
+    })),
+  };
+}
+
+/** First descendant (depth-first) with the given local name. */
+function findElement(node: XmlNode, name: string): XmlNode | undefined {
+  for (const c of node.children) {
+    if (c.name === name) return c;
+    const found = findElement(c, name);
+    if (found) return found;
+  }
+  return undefined;
+}
+
+/** Strict-ish integer parse used by gateway error detail attributes. */
+function toInt(value: string | undefined): number | undefined {
+  if (value === undefined) return undefined;
+  const n = Number.parseInt(value, 10);
+  return Number.isInteger(n) ? n : undefined;
+}
+
+// --- Runtime dumps (Atom feed) ----------------------------------------------
 /** Derive the dump id from a feed entry (link href preferred, `<id>` fallback). */
 function dumpIdFromEntry(entry: XmlNode): string | undefined {
   for (const link of children(entry, 'link')) {

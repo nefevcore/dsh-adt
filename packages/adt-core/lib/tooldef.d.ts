@@ -327,6 +327,13 @@ export interface DefineToolOptions<S extends ParameterSchemaSpec, O extends Valu
     };
     /** Optional positive cooperative timeout budget in milliseconds. */
     readonly timeoutMs?: number;
+    /**
+     * Governance classifier surfaced to the model: `read` = the tool never
+     * changes system state (SAP's official MCP toolset annotates every tool
+     * with its cost/risk the same way); `write` = the tool can change system
+     * state and is policy-checked. Appended to the description as a suffix.
+     */
+    readonly access?: 'read' | 'write';
     /** Pure classifier for sibling overlap (host scheduler hint). */
     isConcurrencySafe?(args: InferArgs<S>): boolean;
     /** Replay presenter for logged results (a ready view or `undefined`). */
@@ -351,6 +358,7 @@ export interface DefinedTool {
         presentationMeta?(args: Record<string, unknown>, value: unknown): JsonValue;
     };
     timeoutMs?: number;
+    access?: 'read' | 'write';
     isConcurrencySafe?(args: Record<string, unknown>): boolean;
     presentResult?(args: Record<string, unknown>, result: unknown): ToolResultView | undefined;
     execute(args: Record<string, unknown>, exec: ToolExec): Promise<unknown>;

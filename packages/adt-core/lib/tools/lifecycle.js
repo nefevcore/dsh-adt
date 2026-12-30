@@ -1,5 +1,5 @@
 import { defineTool } from '../tooldef.js';
-import { sessionCwd, DESTINATION_PARAM, OBJECTS_PARAM, assertExplicitTransport, assertObjectEditable, destinationOf, requireObjectList, trimmedArgStr, text, } from './common.js';
+import { sessionCwd, DESTINATION_PARAM, OBJECTS_PARAM, assertExplicitTransport, assertObjectEditable, assertTransportCanActivate, destinationOf, requireObjectList, trimmedArgStr, text, } from './common.js';
 import { resolveObjects, typeLabel } from '../resolve.js';
 export function lifecycleTools(deps) {
     const { registry } = deps;
@@ -60,6 +60,7 @@ export function lifecycleTools(deps) {
     };
     const activate = defineTool({
         name: 'adt_activate',
+        access: 'write',
         description: 'Activate ABAP development objects (CLAS, INTF, PROG + includes, FUGR, DDLS, TABL, …) on the system. Returns per-object status; syntax errors block activation. ' +
             'IMPORTANT: activate ALL related objects in ONE call — `objects` accepts a list. Most backends do NOT cascade ' +
             'activation from a PROG main program (or FUGR) to its includes (TOP/SCR/...): a successful result for the main ' +
@@ -78,6 +79,10 @@ export function lifecycleTools(deps) {
         execute: async (args, exec) => {
             const entry = await registry.require(destinationOf(args), sessionCwd(exec));
             const checkOnly = args.checkOnly === true;
+            // Transport gate (plan §4.6): a real activation on the RFC bridge
+            // would answer 200 while being a silent no-op — fail loudly instead.
+            if (!checkOnly)
+                assertTransportCanActivate(entry);
             const inputs = requireObjectList(args, 'adt_activate');
             // A real activation is a mutation → strict resolution (a near-miss name
             // must error, not silently act on a fuzzy-matched different object).

@@ -24,6 +24,38 @@ export function assertExplicitTransport(
 }
 
 /**
+ * Transport capability gates (docs/rfc-bridge-destination-plan.md §4.6).
+ *
+ * The ADT-over-RFC path (`SADT_REST_RFC_ENDPOINT`) runs every call as an
+ * independent ADT session with no HTTP session behind it: an activation call
+ * answers HTTP 200 while the inactive worklist was already drained by the
+ * preceding UNLOCK — a silent no-op. Activation must therefore FAIL LOUDLY
+ * on bridge destinations instead of reporting success; the same applies to
+ * the debugger, which needs a session for breakpoints and long polling.
+ */
+export const TRANSPORT_ACTIVATE_UNSUPPORTED =
+  '[TRANSPORT] RFC bridge 通道不支持激活：SADT_REST_RFC_ENDPOINT 无 HTTP 会话，激活调用会返回 200 但静默 no-op ' +
+  '（对象已保存为 inactive）。改用 ICM HTTP 直连目的地执行 adt_activate，或对 PROG 使用直写路径';
+
+export const TRANSPORT_DEBUGGER_UNSUPPORTED =
+  '[TRANSPORT] RFC bridge 通道不支持调试器：调试会话依赖 HTTP 会话（断点、长轮询），' +
+  'SADT_REST_RFC_ENDPOINT 每次调用独立会话。改用 ICM HTTP 直连目的地';
+
+/** Hard-fail an explicit activation attempt on a transport that cannot activate. */
+export function assertTransportCanActivate(entry: RegistryDestination): void {
+  if (entry.transport === 'bridge' || !entry.capabilities.activate) {
+    throw new AdtError(TRANSPORT_ACTIVATE_UNSUPPORTED);
+  }
+}
+
+/** Hard-fail debugger tools on a transport without HTTP sessions. */
+export function assertTransportDebugger(entry: RegistryDestination): void {
+  if (entry.transport === 'bridge' || !entry.capabilities.debugger) {
+    throw new AdtError(TRANSPORT_DEBUGGER_UNSUPPORTED);
+  }
+}
+
+/**
  * Does this error mean "the backend profile does not expose the service"
  * (404/405 on the service endpoint)? A type predicate: inside the branch
  * `error` is narrowed to AdtError, so remedies can cite `error.status`.

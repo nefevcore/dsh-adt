@@ -21,7 +21,7 @@
  * (double opt-in). prd-profile destinations hard-deny the tool.
  */
 import { defineTool } from '../tooldef.js';
-import { DESTINATION_PARAM, destinationOf, optStr, resolveToolObject, sessionCwd, text, } from './common.js';
+import { DESTINATION_PARAM, assertTransportDebugger, destinationOf, optStr, resolveToolObject, sessionCwd, text, } from './common.js';
 const STEP_NAMES = {
     stepInto: 'F5 — step into the called unit',
     stepOver: 'F6 — step over the current line',
@@ -46,6 +46,7 @@ export function debuggerTools(deps) {
     return [
         defineTool({
             name: 'adt_debug',
+            access: 'write',
             description: 'Debug ABAP code live over the standard ADT debugger (SE37-style new debugger, /sap/bc/adt/debugger) — one ' +
                 'tool, nine actions. Loop: set the breakpoint FIRST (`setBreakpoint` — external scope, fires for the target user; ' +
                 'standard-code breakpoints often do NOT trigger because SAP defaults to customer-code-only debugging), trigger ' +
@@ -207,6 +208,9 @@ export function debuggerTools(deps) {
             isConcurrencySafe: () => false,
             execute: async (args, exec) => {
                 const entry = await registry.require(destinationOf(args), sessionCwd(exec));
+                // Transport gate (plan §4.6): the debugger needs an HTTP session —
+                // the RFC bridge has none; breakpoints/long-poll would hang.
+                assertTransportDebugger(entry);
                 const action = optStr(args.action);
                 const user = optStr(args.username)?.toUpperCase();
                 // ---- arg pre-validation (fails fast BEFORE the policy gate so a call

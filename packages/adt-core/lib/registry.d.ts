@@ -1,5 +1,6 @@
 import { AdtClient, type AdtDestination } from '@nefevcore/abap-adt-protocol';
 import type { DestinationConfig, EffectiveConfig, PluginConfig } from './config.js';
+import { BridgeManager, type BridgeLogger } from './bridge.js';
 import { AdtPolicy } from './policy.js';
 import { type HostProfile } from './hostprofile.js';
 export interface RegistryDestination {
@@ -8,6 +9,24 @@ export interface RegistryDestination {
     description?: string;
     /** `true` when backed by the in-process mock server. */
     mock: boolean;
+    /**
+     * Transport of this destination: `http` = direct ADT HTTP (ICM);
+     * `bridge` = ADT-over-RFC via `SADT_REST_RFC_ENDPOINT` (managed in-process
+     * bridge or an external bridge URL). Bridge destinations carry the FM
+     * path's structural limits — see `capabilities`.
+     */
+    transport: 'http' | 'bridge';
+    /**
+     * Transport capability gates (docs/rfc-bridge-destination-plan.md §4.6).
+     * `http` destinations keep everything enabled; `bridge` destinations start
+     * with activation and debugger disabled (the FM path has no HTTP session:
+     * activation would be a silent no-op, debugger sessions cannot exist).
+     */
+    capabilities: {
+        activate: boolean;
+        debugger: boolean;
+        asyncRuns: boolean | 'unknown';
+    };
     client: AdtClient;
     /** Effective permission policy of THIS destination (global defaults overlaid
      *  with the destination's `policy:` block); swapped by reload(). */
@@ -62,6 +81,8 @@ export declare class AdtRegistry {
     private readonly clientCache;
     /** Host profile this registry was created with (storage authority). */
     private readonly hostProfile?;
+    /** Managed in-process bridges (open-rfc), one listener per destination. */
+    private readonly bridges;
     private constructor();
     /**
      * The workspace config directory destinations are stored in on this host
@@ -73,6 +94,8 @@ export declare class AdtRegistry {
     static create(config: EffectiveConfig, options?: {
         credentialResolver?: CredentialResolver;
         hostProfile?: HostProfile;
+        bridgeManager?: BridgeManager;
+        bridgeLogger?: BridgeLogger;
     }): Promise<AdtRegistry>;
     /**
      * Re-apply a resolved config in place (settings hot reload): swaps the
@@ -114,6 +137,8 @@ export declare class AdtRegistry {
         name: string;
         description?: string;
         mock: boolean;
+        transport: 'http' | 'bridge';
+        activate: boolean;
         ok: boolean;
         detail: string;
     }>>;

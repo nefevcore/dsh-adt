@@ -55,6 +55,7 @@ export function readTools(deps: ToolDeps, ctx?: ToolHost) {
 
   const readObject = defineTool({
     name: 'adt_read_object',
+      access: 'read',
     description:
       'Read the source code and metadata of an ABAP development object — classes (CLAS), interfaces (INTF), ' +
       'programs and includes (PROG), function groups (FUGR), CDS views (DDLS), tables/structures (TABL/STRU). ' +

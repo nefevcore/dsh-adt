@@ -39,6 +39,18 @@ export interface AdtCreateTableRequest {
     /** TRANSPARENT (default) or STRUCTURE/CLUSTER/POOL. */
     tableCategory?: string;
 }
+/**
+ * SAP reserves the 2nd and 3rd character of DDIC table/structure names: an
+ * underscore there is rejected by the backend with HTTP 422 "Underscore not
+ * permitted at 2nd or 3rd position" (deloitte-kic S4C, 2026-10-30 — `ZS_168013_EMP`
+ * and `ZT_168013_EMP` were refused while the same name with the infix right
+ * after the prefix, `ZS168013_EMP`, was accepted). Catching it client-side
+ * turns a wasted create round-trip into an actionable message.
+ *
+ * Domains and data elements are NOT subject to the rule (`ZD_168013_STATUS`
+ * was accepted), so this check is only wired into table/structure creation.
+ */
+export declare function ddicNameProblem(name: string): string | undefined;
 /** Map one field's type code to the DDL type expression. */
 export declare function mapTableFieldType(field: AdtTableFieldSpec): string;
 /**

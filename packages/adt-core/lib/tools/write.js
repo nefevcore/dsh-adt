@@ -12,6 +12,7 @@
  * candidates — never a silent first-match.
  */
 import { defineTool } from '../tooldef.js';
+import { TRANSPORT_ACTIVATE_UNSUPPORTED } from './common.js';
 import { hashSource, loadSnapshot, saveSnapshot, sourcesEquivalent, SnapshotConflictError, } from '../snapshots.js';
 import { sessionCwd, DESTINATION_PARAM, OBJECT_REF_PARAMS, PACKAGE_HINT_PARAM, assertExplicitTransport, assertObjectEditable, destinationOf, optStr, resolveToolObject, text, } from './common.js';
 import { findMethodBlocks } from '../abap.js';
@@ -216,17 +217,29 @@ async function lockedWritePipeline(entry, ledger, params) {
     let activated = false;
     let activation;
     if (params.activate && succeeded) {
-        try {
-            const act = await entry.client.activate([params.ref], {
-                transport: effectiveTransport ?? undefined,
-                signal: params.signal,
-            });
-            activated = act.success;
-            activation = activationSummary(act);
-        }
-        catch (error) {
+        // Transport gate (plan §4.6): the RFC bridge cannot activate (silent
+        // no-op) — keep the object saved-as-inactive and report that honestly
+        // instead of letting a 200 read as success.
+        if (entry.transport === 'bridge' || !entry.capabilities.activate) {
             activated = false;
-            activation = { success: false, message: error.message };
+            activation = {
+                success: false,
+                message: TRANSPORT_ACTIVATE_UNSUPPORTED,
+            };
+        }
+        else {
+            try {
+                const act = await entry.client.activate([params.ref], {
+                    transport: effectiveTransport ?? undefined,
+                    signal: params.signal,
+                });
+                activated = act.success;
+                activation = activationSummary(act);
+            }
+            catch (error) {
+                activated = false;
+                activation = { success: false, message: error.message };
+            }
         }
     }
     return {
@@ -620,6 +633,7 @@ export function writeTools(deps, ctx) {
     const { registry, ledger } = deps;
     const writeObject = defineTool({
         name: 'adt_write_object',
+        access: 'write',
         description: 'Replace the source code of an existing ABAP development object. Locks, updates and unlocks automatically; ' +
             'set `activate: true` to activate in the same call. Subject to the permission policy ' +
             '(allowedPackages / allowTransportableEdits / allowedTransports). ' +
@@ -708,6 +722,7 @@ export function writeTools(deps, ctx) {
     });
     const editSource = defineTool({
         name: 'adt_edit_object',
+        access: 'write',
         description: 'Replace part of an existing source object — DSH-`edit` style, without uploading the whole object: ' +
             'locks, patches, writes back, unlocks; optionally activates. ' +
             'CONFLICT-SAFE by default: when a local snapshot exists (created by adt_read_object), matching runs ' +
@@ -960,6 +975,7 @@ export function writeTools(deps, ctx) {
      */
     const pushObject = defineTool({
         name: 'adt_push_object',
+        access: 'write',
         description: 'Upload a locally edited object snapshot to the server with conflict verification — the push half of ' +
             'pull→edit-local→push. Workflow: adt_read_object (creates the local snapshot, path in `localCopy`) → ' +
             'edit that file with your LOCAL file tools → adt_push_object. Before writing, the server source is ' +

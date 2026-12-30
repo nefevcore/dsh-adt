@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "ABAP 开发工具",
+    "description": "基于 ADT 的 Agent 原生 SAP ABAP 开发宿主适配：搜索、读取、编辑、激活、单元测试、ATC、传输、执行、调试，以及 Agent 规模的批量操作。"
+  }
+}

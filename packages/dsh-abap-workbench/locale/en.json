@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "ABAP Workbench",
+    "description": "VSCode-style virtual workspace for ABAP sessions: browse SAP system source and review the diffs produced by adt_* edits, side by side with the conversation."
+  }
+}

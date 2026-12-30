@@ -5,6 +5,7 @@ export function packageTools(deps) {
     return [
         defineTool({
             name: 'adt_package_content',
+            access: 'read',
             description: 'List the direct members (objects) of a development package (DEVC; SE80 package view), e.g. all classes, programs, interfaces and CDS views of ZPACK_DEMO. ' +
                 'Use "$TMP" for local objects.',
             parameters: {

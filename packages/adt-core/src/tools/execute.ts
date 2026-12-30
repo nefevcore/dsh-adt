@@ -25,6 +25,7 @@ export function executeTools(deps: ToolDeps) {
   return [
     defineTool({
       name: 'adt_execute',
+      access: 'write',
       description:
         'Run ABAP code on the SAP system and return its console output. `kind=PROG` runs an executable ' +
         'program (SA38/F8 equivalent); `kind=CLAS` runs a class implementing if_oo_adt_classrun (its main( ) ' +

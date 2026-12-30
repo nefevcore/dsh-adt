@@ -28,6 +28,38 @@ import { defineTool } from '../tooldef.js';
 import { fsCell, fsObjectTypes, fsUnsupportedMessage, renderFsMatrixCard, } from '../fsmatrix.js';
 import { typeRegistryRow } from '../typeregistry.js';
 import { DESTINATION_PARAM, optStr, text } from './common.js';
+import { renderStructure } from './structure.js';
+/** Inline render caps for the read facade (the tool result itself is complete). */
+const READ_RENDER_MAX_LINES = 400;
+const READ_RENDER_MAX_CHARS = 24_000;
+/**
+ * Render a source read the way the caller expects to see it: the SOURCE.
+ * The facade used to answer `adt_object_read PROG → 1234 source line(s)`,
+ * which hid the payload it had just fetched (and made every read cost a
+ * second, windowed call).
+ */
+function renderReadSource(value) {
+    const source = String(value.source);
+    const name = String(value.name ?? value.type ?? 'object');
+    const lines = source.split('\n');
+    const totalLines = typeof value.totalLines === 'number' ? value.totalLines : lines.length;
+    let shown = lines.slice(0, READ_RENDER_MAX_LINES).join('\n');
+    let truncated = lines.length > READ_RENDER_MAX_LINES;
+    if (shown.length > READ_RENDER_MAX_CHARS) {
+        shown = shown.slice(0, READ_RENDER_MAX_CHARS);
+        truncated = true;
+    }
+    const header = `${name}${value.type ? ` (${String(value.type)})` : ''}` +
+        `${typeof value.uri === 'string' ? ` — ${value.uri}` : ''}`;
+    const body = ['```abap', shown, '```'];
+    if (truncated) {
+        body.push(`⚠ showing ${shown.split('\n').length} of ${totalLines} line(s) — ` +
+            'read again with startLine/endLine for the rest');
+    }
+    if (typeof value.note === 'string' && value.note)
+        body.push(`⚠ ${value.note}`);
+    return [header, '', ...body].join('\n');
+}
 export function fsOpsTools(deps, tools) {
     void deps; // engines carry their own deps; the facade only routes
     const owner = (name) => {
@@ -139,6 +171,7 @@ export function fsOpsTools(deps, tools) {
         // ----------------------------------------------------------------- write
         defineTool({
             name: 'adt_object_write',
+            access: 'write',
             description: 'Create (or, with override:true, overwrite) an ABAP object in one call: type + name + ' +
                 'description/packageName + content (source | fields | properties/fixedValues/labels, by type). ' +
                 'Empty content = placeholder. DDIC/CDS types activate in the same call by default. ' +
@@ -178,6 +211,7 @@ export function fsOpsTools(deps, tools) {
         // ------------------------------------------------------------------ read
         defineTool({
             name: 'adt_object_read',
+            access: 'read',
             description: 'Read an ABAP object: source types → source (with OCC snapshot), structured types ' +
                 '(DOMA/DTEL/TTYP/MSAG) → typed JSON, DEVC → package content. `part:"textelements"` (PROG/REPT) ' +
                 'returns the program\'s textpool rows (text symbols / selection texts / list headings). ' +
@@ -224,6 +258,15 @@ export function fsOpsTools(deps, tools) {
                     const summary = typeof value.source === 'string'
                         ? `${value.source.split('\n').length} source line(s)`
                         : 'ok';
+                    // Structured DDIC metadata (DOMA/DTEL/MSAG/TTYP) used to render as
+                    // a bare "ok (via owner)" — the caller got NO properties/labels.
+                    if (value.kind !== undefined && (value.properties !== undefined || value.messages !== undefined)) {
+                        return text(renderStructure(value).join('\n'));
+                    }
+                    // Source types: show the source instead of a line count.
+                    if (typeof value.source === 'string') {
+                        return text(renderReadSource(value));
+                    }
                     return text(`adt_object_read ${value.type ?? ''} → ${summary} (via ${value.via ?? 'owner'})`);
                 },
             },
@@ -239,6 +282,7 @@ export function fsOpsTools(deps, tools) {
         // ------------------------------------------------------------------ edit
         defineTool({
             name: 'adt_object_edit',
+            access: 'write',
             description: 'Modify an EXISTING object (read-then-patch): source types take full new source ' +
                 '(or block/method surgery — P2) and require a prior adt_object_read snapshot (OCC); ' +
                 'structured types take explicit field patches (properties/fixedValues/labels/messages/description).',
@@ -253,6 +297,11 @@ export function fsOpsTools(deps, tools) {
                 labels: { type: 'object', additionalProperties: true, description: 'DTEL: label patch.' },
                 messages: { type: 'array', items: { type: 'object', additionalProperties: true }, description: 'MSAG: full message list.' },
                 description: { type: 'string', description: 'Description patch (any type).' },
+                packageName: {
+                    type: 'string',
+                    description: 'Policy hint only: the package of the EXISTING object, used when the backend cannot report it ' +
+                        '(search unavailable). Never changes the object\'s package.',
+                },
                 ...transportParam,
                 activate: { type: 'boolean', description: 'DDIC types: activate after the patch (default true).' },
                 ...DESTINATION_PARAM,
@@ -288,9 +337,10 @@ export function fsOpsTools(deps, tools) {
                 return route('edit', argsRecord, exec);
             },
         }),
-        // ---------------------------------------------------------------- delete
+        // ------------------------------------------------------------- delete
         defineTool({
             name: 'adt_object_delete',
+            access: 'write',
             description: 'Delete an ABAP object (irreversible). The delete verb is independent of the write/edit ' +
                 'cells: a GUI-only type may still be deletable — the matrix says per row.',
             parameters: {

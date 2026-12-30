@@ -79,6 +79,7 @@ export function dataPreviewTools(deps, ctx) {
     return [
         defineTool({
             name: 'adt_data_preview',
+            access: 'read',
             description: 'Read rows from a database table / CDS view (SE16/SE16N-style data browser) or run a freestyle SELECT ' +
                 'via the ADT Data Preview API. Provide `name` + `kind` (same type codes as everywhere: TABL, VIEW, STRU ' +
                 'for DDIC entities, DDLS for CDS views; default TABL) or `sql` (freestyle — SELECT statements only; ' +

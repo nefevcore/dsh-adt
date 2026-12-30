@@ -277,6 +277,7 @@ export function batchTools(deps: ToolDeps, ctx: ToolHost) {
 
   const exportObjects = defineTool({
     name: 'adt_export_objects',
+      access: 'read',
     description:
       'Export the sources of ABAP objects (CLAS, INTF, PROG, FUGR/FUNC, DDLS, TABL, STRU, DOMA, DTEL, TTYP, ' +
       'MSAG — by package DEVC or explicit list) into a local folder as abaplint-compatible .abap files — ' +

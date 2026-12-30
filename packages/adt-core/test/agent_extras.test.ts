@@ -25,6 +25,10 @@ import { versionTools } from '../lib/tools/versions.js';
 import { gateTools } from '../lib/tools/gate.js';
 import { policyTools } from '../lib/tools/policy.js';
 import { dumpTools } from '../lib/tools/dumps.js';
+import { gatewayErrorTools } from '../lib/tools/gatewayerrors.js';
+import { quickfixTools } from '../lib/tools/quickfix.js';
+import { atcExemptionTools } from '../lib/tools/atc_exemption.js';
+import { creatableTypeTools } from '../lib/tools/createtypes.js';
 import { executeTools } from '../lib/tools/execute.js';
 import { structureTools } from '../lib/tools/structure.js';
 import { debuggerTools } from '../lib/tools/debugger.js';
@@ -302,6 +306,10 @@ test('tool catalog: every adt_* tool accounted for (published numbers)', async (
     ...gateTools(deps),
     ...policyTools(deps),
     ...dumpTools(deps),
+    ...gatewayErrorTools(deps),
+    ...quickfixTools(deps),
+    ...atcExemptionTools(deps),
+    ...creatableTypeTools(deps),
     ...executeTools(deps),
     ...selfcheckTools(deps),
     ...debuggerTools(deps),
@@ -310,12 +318,14 @@ test('tool catalog: every adt_* tool accounted for (published numbers)', async (
     // tools are no longer registered — they are internal engines of the four
     // fs_ops tools below. C-group: textelements likewise became an engine of
     // adt_object_read {part:'textelements'} (docs/tool-consolidation-plan.md
-    // §4). D/E groups folded inside their own modules. 28 + 4 = 32.
+    // §4). D/E groups folded inside their own modules. 28 + 4 = 32; the
+    // official-MCP absorption adds 5 (gateway errors, quickfix, ATC
+    // exemption, creatable types, transport diff) → 37.
     ...fsOpsTools(deps, new Map<string, never>() as never),
   ];
   const names = all.map((t) => t.name).sort();
   assert.equal(new Set(names).size, names.length, 'duplicate tool name registered');
-  assert.equal(names.length, 32, `catalog size drifted: ${names.length} — update README/docs badge and this pin together`);
+  assert.equal(names.length, 37, `catalog size drifted: ${names.length} — update README/docs badge and this pin together`);
   assert.ok(names.includes('adt_selfcheck'));
   assert.ok(names.includes('adt_object_write') && names.includes('adt_object_read'));
   assert.ok(names.includes('adt_object_edit') && names.includes('adt_object_delete'));

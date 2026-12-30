@@ -244,6 +244,108 @@ test('request(): the timeout window covers the response BODY, not only the heade
   );
 });
 
+// ---------------------------------------------------------------------------
+// Rejected-logon breaker (three 401s in a row stop the destination)
+// ---------------------------------------------------------------------------
+
+/** Fetch stand-in: every call (the CSRF probe included) answers `status()`. */
+function answering(status: () => number): { fetch: typeof fetch; calls: () => number } {
+  let calls = 0;
+  const fn = (async () => {
+    calls += 1;
+    return new Response('', { status: status() });
+  }) as unknown as typeof fetch;
+  return { fetch: fn, calls: () => calls };
+}
+
+test('request(): three rejected logons in a row block the destination — the next request is not sent', async () => {
+  const { fetch, calls } = answering(() => 401);
+  const client = new AdtClient(destination, fetch);
+  for (let attempt = 1; attempt < 3; attempt++) {
+    await assert.rejects(() => client.request({ path: '/sap/bc/adt/foo' }), /HTTP 401/);
+  }
+  // The third rejection is the one that trips the breaker — its error says so.
+  await assert.rejects(() => client.request({ path: '/sap/bc/adt/foo' }), /logon rejected 3 times in a row/);
+  assert.equal(calls(), 3);
+  await assert.rejects(
+    () => client.request({ path: '/sap/bc/adt/foo' }),
+    (error: unknown) => {
+      assert.ok(error instanceof AdtError, `expected AdtError, got ${error}`);
+      assert.match(error.message, /logon was rejected 3 times in a row — request NOT sent/);
+      return true;
+    },
+  );
+  assert.equal(calls(), 3, 'the blocked request never reached the transport');
+});
+
+test('request(): a destination that sends no credentials is never blocked (no account to lock)', async () => {
+  const { fetch, calls } = answering(() => 401);
+  const client = new AdtClient({ ...destination, auth: { type: 'none' } }, fetch);
+  for (let attempt = 0; attempt < 5; attempt++) {
+    await assert.rejects(() => client.request({ path: '/sap/bc/adt/foo' }), /HTTP 401/);
+  }
+  assert.equal(calls(), 5, 'every request was sent');
+});
+
+test('request(): an expired session on a write is a recovered 401, not a rejected logon', async () => {
+  let rejectLogons = true;
+  let writes = 0;
+  const fetch = (async (url: string | URL) => {
+    if (rejectLogons) return new Response('', { status: 401 });
+    if (String(url).includes('/discovery')) {
+      return new Response('<?xml version="1.0"?><app:service/>', {
+        status: 200,
+        headers: { 'x-csrf-token': 'TESTTOKEN' },
+      });
+    }
+    writes += 1;
+    return writes === 1 ? new Response('', { status: 401 }) : new Response('<ok/>', { status: 200 });
+  }) as unknown as typeof fetch;
+  const client = new AdtClient(destination, fetch);
+  // Two rejections: one more in a row would trip the breaker.
+  await assert.rejects(() => client.request({ path: '/sap/bc/adt/foo' }), /HTTP 401/);
+  await assert.rejects(() => client.request({ path: '/sap/bc/adt/foo' }), /HTTP 401/);
+  rejectLogons = false;
+  // The write loses its stateful session once, is replayed on a fresh one and succeeds.
+  const res = await client.request({ method: 'PUT', path: '/sap/bc/adt/foo', body: 'x' });
+  assert.equal(res.status, 200);
+  assert.equal(writes, 2, 'one 401, one replay');
+  rejectLogons = true;
+  // The authenticated answer reset the count: this is a FIRST rejection again, not the third.
+  await assert.rejects(
+    () => client.request({ path: '/sap/bc/adt/foo' }),
+    (error: unknown) => {
+      assert.ok(error instanceof AdtError, `expected AdtError, got ${error}`);
+      assert.match(error.message, /HTTP 401/);
+      assert.doesNotMatch(error.message, /3 times in a row/);
+      return true;
+    },
+  );
+});
+
+test('ping(): the deliberate probe re-arms a blocked destination and costs exactly one logon attempt', async () => {
+  let reject = true;
+  let calls = 0;
+  const fetch = (async () => {
+    calls += 1;
+    return new Response('<?xml version="1.0"?><app:service/>', { status: reject ? 401 : 200 });
+  }) as unknown as typeof fetch;
+  const client = new AdtClient(destination, fetch);
+  for (let attempt = 0; attempt < 3; attempt++) {
+    await assert.rejects(() => client.request({ path: '/sap/bc/adt/foo' }), /HTTP 401/);
+  }
+  await assert.rejects(() => client.request({ path: '/sap/bc/adt/foo' }), /request NOT sent/);
+  assert.equal(calls, 3);
+  // The credential is fixed: one ping lifts the block…
+  reject = false;
+  const status = await client.ping();
+  assert.equal(status.ok, true);
+  assert.equal(calls, 4, 'the ping was the only request sent');
+  // …and ordinary calls flow again.
+  assert.equal((await client.request({ path: '/sap/bc/adt/foo' })).status, 200);
+  assert.equal(calls, 5);
+});
+
 test('patchStructureXml: property/label keys are matched literally, never as patterns (M4)', async () => {
   const { patchStructureXml } = await import('../lib/structure.js');
   const dtel = `<?xml version="1.0"?><dtel:dataElement xmlns:dtel="http://www.sap.com/adt/dtel" dtel:description="d">

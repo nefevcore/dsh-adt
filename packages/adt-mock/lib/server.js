@@ -674,6 +674,212 @@ function hDumpDetail({ res, path }) {
   </dump:errorAnalysis>
 </dump:dump>`));
 }
+// ---- Gateway error log (/gw/errorlog) ----
+const GATEWAY_ERRORS = [
+    {
+        type: 'ICF',
+        transactionId: 'A1B2C3D4E5F6G7H8',
+        shortText: 'Metadata request failed',
+        user: 'DEVELOPER',
+        client: '100',
+        package: 'ZDEMO_ODATA',
+        component: 'BC-ESI-ENG-ABA',
+        dateTime: '2026-10-29T10:11:12Z',
+        requestKind: 'READ',
+    },
+    {
+        type: 'ICF',
+        transactionId: 'B2C3D4E5F6G7H8I9',
+        shortText: 'Service group processing error',
+        user: 'OTHERUSER',
+        client: '100',
+        package: 'ZDEMO_ODATA2',
+        component: 'BC-ESI-ENG-ABA',
+        dateTime: '2026-10-28T09:10:11Z',
+        requestKind: 'WRITE',
+    },
+];
+function hGatewayErrorList({ res, url }) {
+    let errors = GATEWAY_ERRORS;
+    const query = url.searchParams.get('$query') ?? '';
+    const userMatch = /equals\(\s*username\s*,\s*([^)]+?)\s*\)/.exec(query);
+    if (userMatch) {
+        const user = userMatch[1].replace(/^['"]|['"]$/g, '');
+        errors = errors.filter((e) => e.user.toUpperCase() === user.toUpperCase());
+    }
+    const top = Number(url.searchParams.get('$top') ?? 0);
+    if (top > 0)
+        errors = errors.slice(0, top);
+    res.setHeader('Content-Type', 'application/atom+xml;type=feed');
+    const entries = errors
+        .map((e) => `  <entry>
+    <id>${e.transactionId}</id>
+    <title>${xmlEscape(e.shortText)}</title>
+    <category term="${e.type}"/>
+    <updated>${e.dateTime}</updated>
+    <author><name>${e.user}</name></author>
+    <gw:package>${e.package}</gw:package>
+    <gw:applicationComponent>${e.component}</gw:applicationComponent>
+    <gw:client>${e.client}</gw:client>
+    <gw:requestKind>${e.requestKind}</gw:requestKind>
+  </entry>`)
+        .join('\n');
+    res.end(`<?xml version="1.0" encoding="UTF-8"?>\n<feed xmlns="http://www.w3.org/2005/Atom" xmlns:gw="http://www.sap.com/adt/gw/errorlog">\n  <title>Gateway Error Log</title>\n${entries}\n</feed>`);
+}
+const GATEWAY_ERROR_RE = /^\/gw\/errorlog\/([^/]+)\/([^/]+)$/;
+function hGatewayErrorDetail({ res, path }) {
+    const m = GATEWAY_ERROR_RE.exec(path);
+    const error = m ? GATEWAY_ERRORS.find((e) => e.type === m[1] && e.transactionId === m[2]) : undefined;
+    if (!error || !m) {
+        res.statusCode = 404;
+        res.setHeader('Content-Type', 'application/xml');
+        res.end(errorXml(`Gateway error ${m?.[2] ?? ''} does not exist`));
+        return;
+    }
+    res.setHeader('Content-Type', 'application/xml');
+    res.end(adtXml(`<errorlog:errorEntry xmlns:errorlog="http://www.sap.com/adt/gw/errorlog" type="${error.type}">
+  <errorlog:shortText>${xmlEscape(error.shortText)}</errorlog:shortText>
+  <errorlog:transactionId>${error.transactionId}</errorlog:transactionId>
+  <errorlog:package>${error.package}</errorlog:package>
+  <errorlog:applicationComponent>${error.component}</errorlog:applicationComponent>
+  <errorlog:dateTime>${error.dateTime}</errorlog:dateTime>
+  <errorlog:username>${error.user}</errorlog:username>
+  <errorlog:client>${error.client}</errorlog:client>
+  <errorlog:requestKind>${error.requestKind}</errorlog:requestKind>
+  <errorlog:serviceInfo namespace="ZDEMO" serviceName="ZDEMO_O2" serviceVersion="0001" groupId="DEFAULT"/>
+  <errorlog:errorContext>
+    <errorlog:errorInfo>Root cause: an exception was raised in the data provider class</errorlog:errorInfo>
+    <errorlog:exceptions>
+      <errorlog:exception type="/IWBEP/CX_MGW_BUSI_EXCEPTION" raiseLocation="DPC">Business error</errorlog:exception>
+    </errorlog:exceptions>
+  </errorlog:errorContext>
+  <errorlog:sourceCode errorLine="2">
+    <errorlog:line number="1">CLASS zcl_demo_dp DEFINITION.</errorlog:line>
+    <errorlog:line number="2" isError="true">  RAISE EXCEPTION TYPE /iwbep/cx_mgw_busi_exception.</errorlog:line>
+  </errorlog:sourceCode>
+  <errorlog:callStack>
+    <errorlog:entry number="1" event="METHOD" program="ZCL_DEMO_DP===========CP" name="GET_ENTITYSET" line="42"/>
+    <errorlog:entry number="2" event="METHOD" program="/IWBEP/CL_MGW_ABS_DATA====CP" name="GET_ENTITYSET" line="99"/>
+  </errorlog:callStack>
+</errorlog:errorEntry>`));
+}
+// ---- Quickfixes ----
+const QUICKFIX_URI = '/sap/bc/adt/quickfixes/mockfix';
+function hQuickfixEvaluation({ res }) {
+    res.setHeader('Content-Type', 'application/xml');
+    res.end(adtXml(`<qf:evaluationResults xmlns:qf="http://www.sap.com/adt/quickfixes" xmlns:adtcore="http://www.sap.com/adt/core">
+  <qf:evaluationResult>
+    <adtcore:objectReference adtcore:uri="${QUICKFIX_URI}" adtcore:name="Insert comment" adtcore:description="Inserts a mock comment above the position"/>
+    <qf:userContent>&lt;p&gt;mock quickfix&lt;/p&gt;</qf:userContent>
+  </qf:evaluationResult>
+</qf:evaluationResults>`));
+}
+function hQuickfixApply({ res, req }) {
+    const body = await_readBodySyncMock(req, res, (source) => {
+        const firstLine = source.split('\n')[0] ?? '';
+        const replacement = `"* quickfix applied\n${firstLine}`;
+        res.setHeader('Content-Type', 'application/xml');
+        res.end(adtXml(`<qf:proposalResult xmlns:qf="http://www.sap.com/adt/quickfixes" xmlns:adtcore="http://www.sap.com/adt/core">
+  <qf:deltas>
+    <qf:unit>
+      <adtcore:objectReference adtcore:name="ZDEMO" adtcore:type="PROG/P" adtcore:uri="/sap/bc/adt/programs/programs/zdemo/source/main#start=1,1;end=1,${firstLine.length + 1}"/>
+      <qf:content>${xmlEscape(replacement)}</qf:content>
+    </qf:unit>
+  </qf:deltas>
+</qf:proposalResult>`));
+    });
+}
+/** Body-reading helper for the quickfix apply mock (readBody is async). */
+function await_readBodySyncMock(req, res, done) {
+    readBody(req).then(done).catch(() => {
+        res.statusCode = 400;
+        res.end();
+    });
+}
+// ---- ATC exemptions / customizing / system users ----
+const ATC_MARKER_ID = 'ATC_MOCK_MARKER_1';
+function hAtcWorklist({ res, path }) {
+    const runId = path.split('/').pop();
+    res.setHeader('Content-Type', 'application/xml');
+    res.end(adtXml(`<atc:worklist xmlns:atc="http://www.sap.com/adt/atc" xmlns:adtcore="http://www.sap.com/adt/core">
+  <atc:object adtcore:uri="/sap/bc/adt/programs/programs/zdemo" adtcore:name="ZDEMO" adtcore:type="PROG/P">
+    <atc:finding quickfixInfo="${ATC_MARKER_ID}" checksum="ABC123" checkId="SLIN_VERS" checkTitle="Obsolete statement" priority="P2"
+      objectName="ZDEMO" objectType="PROG/P" uri="/sap/bc/adt/programs/programs/zdemo/source/main#start=7,1">
+      MOVE is obsolete — use assignments
+    </atc:finding>
+  </atc:object>
+</atc:worklist>`));
+}
+function hAtcExemptionGet({ res, url }) {
+    const markerId = url.searchParams.get('markerId');
+    res.setHeader('Content-Type', 'application/xml');
+    res.end(adtXml(`<exemptionApply xmlns:atcexmpt="http://www.sap.com/adt/atc/exemption" xmlns:atcfinding="http://www.sap.com/adt/atc/finding">
+  <exemptionProposal>
+    <atcfinding:finding checkId="SLIN_VERS" checkTitle="Obsolete statement" priority="P2" checksum="ABC123" quickfixInfo="${xmlEscape(markerId ?? '')}"/>
+    <package>ZDEMO_PKG</package>
+    <approver>APPROVER1</approver>
+    <reason>FPOS</reason>
+    <justification></justification>
+    <notify>never</notify>
+    <restriction>
+      <thisFinding enabled="true"/>
+      <rangeOfFindings enabled="false"/>
+    </restriction>
+  </exemptionProposal>
+</exemptionApply>`));
+}
+function hAtcExemptionPost({ res, req }) {
+    await_readBodySyncMock(req, res, (body) => {
+        const hasJustification = /<[\w.-]*:?justification[^>]*>\s*\S/.test(body);
+        if (!hasJustification) {
+            res.statusCode = 200;
+            res.setHeader('Content-Type', 'application/xml');
+            res.end(adtXml(`<status type="E" message="Justification is mandatory"/>`));
+            return;
+        }
+        res.setHeader('Content-Type', 'application/xml');
+        res.end(adtXml(`<status type="S" message="Exemption request created"/>`));
+    });
+}
+function hAtcCustomizing({ res }) {
+    res.setHeader('Content-Type', 'application/xml');
+    res.end(adtXml(`<customizing xmlns:atc="http://www.sap.com/adt/atc">
+  <properties>
+    <property key="exemptionApprovalRequired" value="true"/>
+  </properties>
+  <exemptionReasons>
+    <reason id="FPOS" title="False positive" justificationMandatory="false"/>
+    <reason id="OTHR" title="Other" justificationMandatory="true"/>
+  </exemptionReasons>
+</customizing>`));
+}
+function hSystemUsers({ res }) {
+    res.setHeader('Content-Type', 'application/atom+xml;type=feed');
+    res.end(`<?xml version="1.0" encoding="UTF-8"?>\n<feed xmlns="http://www.w3.org/2005/Atom">\n` +
+        ['APPROVER1', 'APPROVER2', 'DEVELOPER']
+            .map((u) => `  <entry>\n    <id>${u}</id>\n    <title>${u} (${u.toLowerCase()}@example.com)</title>\n  </entry>`)
+            .join('\n') +
+        `\n</feed>`);
+}
+// ---- Creatable types + creation validation ----
+function hTypeStructure({ res }) {
+    res.setHeader('Content-Type', 'application/xml');
+    res.end(`<?xml version="1.0" encoding="UTF-8"?>\n<asx:abap xmlns:asx="http://www.sap.com/abapxml" version="1.0">\n<asx:values>\n<DATA>\n` +
+        `<SEU_ADT_OBJECT_TYPE_DESCRIPTOR><OBJECT_TYPE>PROG/P</OBJECT_TYPE><OBJECT_TYPE_LABEL>Program</OBJECT_TYPE_LABEL><CATEGORY>TRANSPORTABLE</CATEGORY><OBJNAME_MAXLENGTH>40</OBJNAME_MAXLENGTH><URI_TEMPLATE>/sap/bc/adt/programs/programs/%s</URI_TEMPLATE><CAPABILITIES><SEU_ACTION>create</SEU_ACTION><SEU_ACTION>validation</SEU_ACTION></CAPABILITIES></SEU_ADT_OBJECT_TYPE_DESCRIPTOR>\n` +
+        `<SEU_ADT_OBJECT_TYPE_DESCRIPTOR><OBJECT_TYPE>CLAS/OC</OBJECT_TYPE><OBJECT_TYPE_LABEL>Class</OBJECT_TYPE_LABEL><CATEGORY>TRANSPORTABLE</CATEGORY><OBJNAME_MAXLENGTH>30</OBJNAME_MAXLENGTH><URI_TEMPLATE>/sap/bc/adt/oo/classes/%s</URI_TEMPLATE><CAPABILITIES><SEU_ACTION>create</SEU_ACTION></CAPABILITIES></SEU_ADT_OBJECT_TYPE_DESCRIPTOR>\n` +
+        `<SEU_ADT_OBJECT_TYPE_DESCRIPTOR><OBJECT_TYPE>TABL/DT</OBJECT_TYPE><OBJECT_TYPE_LABEL>Table</OBJECT_TYPE_LABEL><CATEGORY>TRANSPORTABLE</CATEGORY><OBJNAME_MAXLENGTH>16</OBJNAME_MAXLENGTH><URI_TEMPLATE>/sap/bc/adt/ddic/tables/%s</URI_TEMPLATE><CAPABILITIES><SEU_ACTION>create</SEU_ACTION><SEU_ACTION>validation</SEU_ACTION></CAPABILITIES></SEU_ADT_OBJECT_TYPE_DESCRIPTOR>\n` +
+        `</DATA>\n</asx:values>\n</asx:abap>`);
+}
+const VALIDATION_RE = /\/validation(?:\/objectname|\/behaviordefinition)?$/;
+function hCreationValidation({ res, url }) {
+    const name = (url.searchParams.get('objname') ?? '').toUpperCase();
+    res.setHeader('Content-Type', 'application/xml');
+    if (name.startsWith('SAP')) {
+        res.end(`<?xml version="1.0" encoding="UTF-8"?>\n<asx:abap xmlns:asx="http://www.sap.com/abapxml" version="1.0">\n<asx:values>\n<DATA>\n<SEVERITY>ERROR</SEVERITY><SHORT_TEXT>Name ${xmlEscape(name)} is in the SAP namespace</SHORT_TEXT><CHECK_RESULT>E</CHECK_RESULT>\n</DATA>\n</asx:values>\n</asx:abap>`);
+        return;
+    }
+    res.end(`<?xml version="1.0" encoding="UTF-8"?>\n<asx:abap xmlns:asx="http://www.sap.com/abapxml" version="1.0">\n<asx:values>\n<DATA>\n<SEVERITY>OK</SEVERITY><SHORT_TEXT>Name ${xmlEscape(name)} is available</SHORT_TEXT><CHECK_RESULT>S</CHECK_RESULT>\n</DATA>\n</asx:values>\n</asx:abap>`);
+}
 // ---- Program / class execution ----
 function hProgramRun({ res, state, path }) {
     const programRun = PROGRAM_RUN_RE.exec(path);
@@ -1620,6 +1826,21 @@ const ROUTES = [
     // Runtime dumps
     { method: 'GET', match: (c) => c.path === '/runtime/dumps', handler: hDumpsList },
     { method: 'GET', match: (c) => DUMP_RE.test(c.path), handler: hDumpDetail },
+    // Gateway error log
+    { method: 'GET', match: (c) => c.path === '/gw/errorlog', handler: hGatewayErrorList },
+    { method: 'GET', match: (c) => GATEWAY_ERROR_RE.test(c.path), handler: hGatewayErrorDetail },
+    // Quickfixes (evaluate + apply)
+    { method: 'POST', csrf: true, match: (c) => c.path === '/quickfixes/evaluation', handler: hQuickfixEvaluation },
+    { method: 'POST', csrf: true, match: (c) => c.path === QUICKFIX_URI.replace('/sap/bc/adt', ''), handler: hQuickfixApply },
+    // ATC worklist / exemptions / customizing + system users
+    { method: 'GET', match: (c) => /^\/atc\/worklists\/[^/]+$/.test(c.path), handler: hAtcWorklist },
+    { method: 'GET', match: (c) => c.path === '/atc/exemptions/apply', handler: hAtcExemptionGet },
+    { method: 'POST', csrf: true, match: (c) => c.path === '/atc/exemptions/apply', handler: hAtcExemptionPost },
+    { method: 'GET', match: (c) => c.path === '/atc/customizing', handler: hAtcCustomizing },
+    { method: 'GET', match: (c) => c.path === '/system/users', handler: hSystemUsers },
+    // Creatable types + creation validation
+    { method: 'POST', csrf: true, match: (c) => c.path === '/repository/typestructure', handler: hTypeStructure },
+    { method: 'POST', csrf: true, match: (c) => VALIDATION_RE.test(c.path), handler: hCreationValidation },
     // Program / class execution
     { method: 'POST', csrf: true, match: (c) => PROGRAM_RUN_RE.test(c.path), handler: hProgramRun },
     { method: 'POST', csrf: true, match: (c) => CLASS_RUN_RE.test(c.path), handler: hClassRun },

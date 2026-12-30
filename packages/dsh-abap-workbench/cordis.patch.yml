@@ -1,0 +1,12 @@
+# The ABAP Workbench bundle: one profile-level row.
+#
+# This row is deliberately NOT inside the `abap-adt` preset. The Workbench is a
+# browser page plus a session-scoped store, so it must load as an ordinary
+# profile plugin (the client module table only scans root Loader entries). It
+# owns no SAP protocol logic: the `abap-adt` preset plugin attaches its live
+# destination registry at mount time, so every preview and version comparison
+# runs through the same policy / OCC / credential stack as the adt_* tools.
+- insert:
+    - id: abap-workbench
+      name: '@nefevcore/abap-adt-workbench'
+      config: {}

@@ -55,6 +55,7 @@ export function searchTools(deps: ToolDeps) {
   return [
     defineTool({
       name: 'adt_search',
+      access: 'read',
       description:
         'Search ABAP development objects and source code on the SAP system (Repository Information System, ' +
         'SE84/SE80-style). Returns objects whose ' +

@@ -287,7 +287,11 @@ export function defineTool(options) {
     const validate = (args) => validateNode(parameters, args, '');
     const tool = {
         name: options.name,
-        description: options.description,
+        description: options.access === 'read'
+            ? `${options.description} [READ-ONLY — no policy gate, never changes system state]`
+            : options.access === 'write'
+                ? `${options.description} [MUTATING — policy-checked; verify adt_permissions before use]`
+                : options.description,
         parameters,
         output: {
             schema: outputSchema,
@@ -303,6 +307,7 @@ export function defineTool(options) {
                 : {}),
         },
         ...(options.timeoutMs !== void 0 ? { timeoutMs: options.timeoutMs } : {}),
+        ...(options.access !== void 0 ? { access: options.access } : {}),
         async execute(args, exec) {
             const violations = validate(args);
             if (violations.length > 0)

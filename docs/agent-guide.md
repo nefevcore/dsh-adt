@@ -157,11 +157,35 @@ Two workflow rules separate reviewable changes from drive-by edits:
   nothing while the oracle says content exists. Run it when connecting a new
   system or after an upgrade; the report names every tool it did NOT probe.
 
+## Automatic fixes, exemptions and review material
+
+- `adt_quickfix` — the ADT quickfix service, two steps in one tool: without
+  `proposalUri` it EVALUATES what the backend offers at a finding position
+  (object + `line`/`column` from `adt_check` / ATC); with `proposalUri` it
+  APPLIES the chosen fix and returns the deltas AND the patched source.
+  The service never writes — persist via `adt_object_edit` /
+  `adt_object_write` (policy/lock chains stay the only write path).
+- `adt_atc_exemption` — the exemption GOVERNANCE workflow (an exemption is
+  requested, a human approves): `findings` (worklist markerIds) →
+  `proposal` + `approvers` + `reasons` → `submit` (needs `confirm:true` and
+  a justification). Do not submit without agreeing the justification with
+  the user.
+- `adt_object_types` — creation-side discovery: the backend's authoritative
+  creatable-type catalog (labels, name lengths, capabilities), and — with
+  `name`+`type` — the server-side creation VALIDATION (dry-run before
+  `adt_object_write`).
+- `adt_transport_diff` — unified diff of what a request CHANGED (version
+  feed synthesis; there is no server-side diff endpoint): the review
+  material before the human release decision.
+
 ## Error analysis loop
 
 `adt_execute` (console output) → `adt_dumps` (ST22: list without `dumpId`,
 detail with it — header, stack, termination point) → read the failing object
 (method-level + context) → fix → `adt_check` → `adt_run_unit_tests` → gate.
+For OData/ICF failures with NO dump, check `adt_gateway_errors` (the
+`/gw/errorlog` feed — list without `type`+`transactionId`, full detail with
+both: service info, exceptions, source excerpt, call stack).
 
 ## Live debugging (when reading is not enough)
 
@@ -198,6 +222,11 @@ Facts that save round-trips:
 whitelist, transport rules, execution or batch-write kill switches) — do not
 retry with variations; ask the human or switch destination. Check
 `adt_permissions` to see the effective rules before planning writes.
+
+### Rejected logons and unknown outcomes
+
+- **`logon was rejected 3 times in a row — request NOT sent`** — the destination's credential was refused three times, so the client stopped sending. Every request is a logon attempt, and repeated failures lock the SAP account. Do not retry with variations and do not loop on `adt_ping`: agree on the credential with the human, fix it, then ONE `adt_ping` on that destination re-arms the client.
+- **`outcome unknown`** — a create or change was sent and no answer proved it did not run (a 504, a dropped connection, a timeout). The client did not replay it. Read the object back first (`adt_search` / `adt_object_read` / `adt_object_versions`): the change may already be there, and sending it again would do it twice.
 
 ### Destination profiles: dev / qa / prd
 

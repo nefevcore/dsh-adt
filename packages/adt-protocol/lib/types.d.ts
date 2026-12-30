@@ -583,6 +583,168 @@ export interface AdtDumpDetail {
     raw?: string;
     view: 'default' | 'summary' | 'formatted';
 }
+/** One entry of the gateway error log Atom feed. */
+export interface AdtGatewayErrorSummary {
+    /** Error category, e.g. `ICF` / `CRM` — part of the detail URL. */
+    type: string;
+    /** Short error text (the Atom `title`). */
+    shortText: string;
+    /** Transaction id (the Atom `id`) — part of the detail URL. */
+    transactionId: string;
+    /** Package the error originated in. */
+    package?: string;
+    /** Application component. */
+    applicationComponent?: string;
+    /** Timestamp (Atom `updated`). */
+    dateTime?: string;
+    /** User whose request produced the error. */
+    user?: string;
+    /** Client of the failing request. */
+    client?: string;
+    /** Kind of the failing request (e.g. `READ`/`WRITE`, metadata fetch). */
+    requestKind?: string;
+}
+/** Full gateway error log detail (`errorlog:errorEntry` XML). */
+export interface AdtGatewayErrorDetail {
+    type: string;
+    transactionId: string;
+    shortText: string;
+    package?: string;
+    applicationComponent?: string;
+    dateTime?: string;
+    user?: string;
+    client?: string;
+    requestKind?: string;
+    /** The failing ICF/OData service. */
+    serviceInfo?: {
+        namespace?: string;
+        serviceName?: string;
+        serviceVersion?: string;
+        groupId?: string;
+        serviceRepository?: string;
+        destination?: string;
+    };
+    /** Error context: long info text plus raised exceptions. */
+    errorInfo?: string;
+    exceptions: Array<{
+        type?: string;
+        text?: string;
+        raiseLocation?: string;
+    }>;
+    /** Source excerpt around the error line (line content + isError markers). */
+    sourceLines: Array<{
+        number?: number;
+        content: string;
+        isError?: boolean;
+    }>;
+    errorLine?: number;
+    /** ABAP call stack of the failing request. */
+    callStack: Array<{
+        number?: number;
+        event?: string;
+        program?: string;
+        name?: string;
+        line?: number;
+    }>;
+}
+/** One quickfix proposal from an evaluation (Step A of the quickfix protocol). */
+export interface AdtQuickfixProposal {
+    /** Handle for the apply step (an ADT URI under /sap/bc/adt/quickfixes). */
+    uri: string;
+    /** Short proposal label. */
+    name?: string;
+    /** Human-readable description (HTML-entity decoded). */
+    description?: string;
+    /** Opaque userContent echoed back verbatim on apply. */
+    userContent?: string;
+}
+/** One text replacement delta of an applied quickfix (Step B result). */
+export interface AdtQuickfixDelta {
+    /** Object the delta belongs to (usually the evaluated object). */
+    uri?: string;
+    /** Range start `line,column` (1-based; from the objectReference fragment). */
+    start?: string;
+    /** Range end `line,column` (1-based, inclusive). */
+    end?: string;
+    /** Replacement text for the range. */
+    content: string;
+}
+/** One creatable object type from the repository type structure. */
+export interface AdtCreatableType {
+    /** Agent-facing type code (e.g. `PROG/P`). */
+    objectType: string;
+    /** Human label. */
+    label?: string;
+    /** Category group. */
+    category?: string;
+    /** Max object name length. */
+    nameMaxLength?: number;
+    /** Parent object type (sub-objects), if any. */
+    parentObjectType?: string;
+    /** URI template with a `%s` placeholder for the parent name. */
+    uriTemplate?: string;
+    /** Actions the backend supports for the type (create/validate/…). */
+    capabilities?: string[];
+}
+/** Result of a per-type creation validation. */
+export interface AdtValidationResult {
+    /** `ERROR` / `WARNING` / `INFO` severity word, or the CHECK_RESULT code. */
+    severity?: string;
+    /** Message text. */
+    shortText?: string;
+    /** Convenience verdict (false when the create would be rejected). */
+    ok?: boolean;
+}
+/** One finding of the ATC worklist form (carries the exemption markerId). */
+export interface AdtAtcWorklistFinding {
+    /** Exemption markerId — the finding's quickfixInfo attribute. */
+    quickfixInfo?: string;
+    /** Finding checksum (echoed in exemption proposals). */
+    checksum?: string;
+    /** Check id / title. */
+    checkId?: string;
+    checkTitle?: string;
+    /** Priority word (P1..P4 / ERROR…). */
+    priority?: string;
+    /** Object the finding belongs to (name/type/uri as reported). */
+    objectName?: string;
+    objectType?: string;
+    uri?: string;
+    /** Message text. */
+    message?: string;
+}
+/** Prefilled exemption proposal (the GET form of /atc/exemptions/apply). */
+export interface AdtAtcExemptionProposal {
+    /** The finding the markerId resolved to (check id, priority, checksum…). */
+    finding?: {
+        checkId?: string;
+        checkTitle?: string;
+        priority?: string;
+        checksum?: string;
+        quickfixInfo?: string;
+    };
+    /** Package of the finding. */
+    package?: string;
+    /** Proposed approver. */
+    approver?: string;
+    /** Default reason code (FPOS / OTHR). */
+    reason?: string;
+    /** Restriction defaults (this finding vs. range of findings). */
+    restriction?: {
+        thisFindingEnabled?: boolean;
+        rangeOfFindingsEnabled?: boolean;
+        restrictByObject?: string;
+        restrictByPackage?: string;
+        restrictByCheck?: string;
+    };
+    /** Raw XML (the submit step echoes most of it back). */
+    raw: string;
+}
+/** Approver candidate from the system users feed. */
+export interface AdtAtcApproverCandidate {
+    name: string;
+    title?: string;
+}
 /** Result of running an executable program or an `if_oo_adt_classrun` class. */
 export interface AdtRunResult {
     /** What was executed. */

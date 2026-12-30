@@ -16,7 +16,7 @@
  */
 import { defineTool } from '../tooldef.js';
 import { cwd as nodeCwd } from 'node:process';
-import { passwordRefNames } from '../config.js';
+import { passwordRefNames, validateDestinationTransport } from '../config.js';
 import { credentialsOf, isCredentialRefName } from '../credentials.js';
 import { credentialStoreNote, hostProfileOf, passwordReferenceHint, passwordResolutionSentence, plaintextFallbackNote, workspaceConfigLocationLabel, } from '../hostprofile.js';
 import { discoverSapGuiLandscape, searchSapGuiConnections, } from '../sapgui.js';
@@ -169,6 +169,7 @@ export function destinationTools(deps, ctx) {
     return [
         defineTool({
             name: 'adt_list_gui_connections',
+            access: 'read',
             description: 'Search the LOCAL SAP GUI (SAP Logon) connection list — SAPUILandscape.xml / saplogon.ini of this ' +
                 'machine — for systems to reuse as ADT destinations. Use it when the user wants a connection ' +
                 'configured and may already have it in SAP GUI: search by name/system id/client (e.g. query "impc"), ' +
@@ -292,6 +293,7 @@ export function destinationTools(deps, ctx) {
         }),
         defineTool({
             name: 'adt_create_destination',
+            access: 'write',
             description: 'Create (or update) an ADT destination in the session WORKSPACE file ' +
                 `${workspaceConfigLocationLabel(registry.workspaceConfigDir)} — ` +
                 'hot-applies to every following adt_* call in this workspace. Every option left unset is written into ' +
@@ -423,6 +425,23 @@ export function destinationTools(deps, ctx) {
                         'execution/batchWrites/debugger to off (explicit values still open them); prd HARD-DENIES them.',
                 },
                 guiUuid: { type: 'string', description: 'uuid of a connection from adt_list_gui_connections to import.' },
+                // --- RFC bridge mode (docs/rfc-bridge-destination-plan.md §3) -------
+                bridgeAshost: {
+                    type: 'string',
+                    description: 'RFC bridge (managed): SAP application server host as the system sees it. Selects the ADT-over-RFC ' +
+                        'transport (SAProuter-only systems); `url` is not required then. Activation/debugger are hard-blocked on ' +
+                        'this transport (objects stay saved-as-inactive).',
+                },
+                bridgeSysnr: { type: 'string', description: 'RFC bridge instance number (default 00).' },
+                bridgeSaprouter: {
+                    type: 'string',
+                    description: 'SAProuter route string (/H/<router>/S/3299). Stored for forward-compatibility; the managed bridge ' +
+                        'cannot route through it yet — use bridgeUrl (external bridge) for saprouter-only systems.',
+                },
+                bridgeUrl: {
+                    type: 'string',
+                    description: 'RFC bridge (external): base URL of an ALREADY-RUNNING ADT-over-RFC bridge, e.g. http://127.0.0.1:8410.',
+                },
                 probe: {
                     type: 'boolean',
                     description: 'When the url is DERIVED from the GUI entry: probe the common port candidates and use the first ' +
@@ -456,7 +475,18 @@ export function destinationTools(deps, ctx) {
                             additionalProperties: false,
                             properties: {
                                 name: { type: 'string', required: true },
-                                url: { type: 'string', required: true },
+                                url: { type: 'string', description: 'Base URL (direct HTTP destinations; bridge destinations may omit it).' },
+                                bridge: {
+                                    type: 'object',
+                                    additionalProperties: false,
+                                    description: 'RFC bridge transport block (ADT-over-RFC; activation/debugger hard-blocked on it).',
+                                    properties: {
+                                        ashost: { type: 'string' },
+                                        sysnr: { type: 'string' },
+                                        saprouter: { type: 'string' },
+                                        url: { type: 'string', description: 'External bridge base URL.' },
+                                    },
+                                },
                                 description: { type: 'string', description: 'Free-text connection description, when set.' },
                                 client: { type: 'string' },
                                 language: { type: 'string' },
@@ -530,7 +560,7 @@ export function destinationTools(deps, ctx) {
                 },
                 render: (_args, value) => text([
                     `${value.action === 'created' ? 'Created' : 'Updated'} destination "${value.destination.name}" ` +
-                        `-> ${value.destination.url} (client ${value.destination.client ?? '000'}) in`,
+                        `-> ${value.destination.url ?? `bridge ${value.destination.bridge?.url ?? `managed (${value.destination.bridge?.ashost})`}`} (client ${value.destination.client ?? '000'}) in`,
                     `  ${value.file}`,
                     value.destination.description ? `  description: ${value.destination.description}` : '',
                     value.setAsDefault ? '  (set as the workspace default destination)' : '',
@@ -578,6 +608,46 @@ export function destinationTools(deps, ctx) {
                 let urlVerified;
                 const urlExplicit = url !== undefined;
                 let guiRouter;
+                // --- RFC bridge mode (docs/rfc-bridge-destination-plan.md §3) ------
+                // bridgeUrl           → external: an already-running ADT-over-RFC bridge
+                // bridgeAshost(+sysnr)→ managed: the plugin hosts an in-process bridge
+                //                       (open-rfc); `url` is NOT required then.
+                const bridgeUrl = trimmedArgStr(args.bridgeUrl);
+                const bridgeAshost = trimmedArgStr(args.bridgeAshost);
+                const bridgeSysnr = trimmedArgStr(args.bridgeSysnr);
+                const bridgeSaprouter = trimmedArgStr(args.bridgeSaprouter);
+                const bridge = {};
+                if (bridgeUrl !== undefined)
+                    bridge.url = bridgeUrl;
+                if (bridgeAshost !== undefined)
+                    bridge.ashost = bridgeAshost;
+                if (bridgeSysnr !== undefined)
+                    bridge.sysnr = bridgeSysnr;
+                if (bridgeSaprouter !== undefined)
+                    bridge.saprouter = bridgeSaprouter;
+                const bridgeMode = Object.keys(bridge).length > 0;
+                if (bridgeMode) {
+                    if (bridge.url === undefined && !bridge.ashost) {
+                        throw new Error('adt_create_destination: bridge mode needs bridgeUrl (external bridge) or bridgeAshost (+bridgeSysnr, managed bridge)');
+                    }
+                    if (bridge.url === undefined && bridge.saprouter) {
+                        notes.push('bridge.saprouter is stored for forward-compatibility, but the managed bridge cannot route through a ' +
+                            'saprouter yet (open-rfc limitation) — use bridgeUrl pointing at an already-running bridge for saprouter-only systems');
+                    }
+                    notes.push('bridge transport: activation and the debugger are hard-blocked on this destination ' +
+                        '([TRANSPORT] — SADT_REST_RFC_ENDPOINT has no HTTP session; objects stay saved-as-inactive)');
+                    if (bridge.url !== undefined) {
+                        try {
+                            const parsed = new URL(bridge.url);
+                            if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+                                throw new Error(`bridgeUrl must be http(s), got ${parsed.protocol}`);
+                            }
+                        }
+                        catch (error) {
+                            throw new Error(`adt_create_destination: \`bridgeUrl\` is not a valid absolute URL: ${error.message}`);
+                        }
+                    }
+                }
                 if (guiUuid !== undefined) {
                     const landscape = discoverSapGuiLandscape();
                     const entry = landscape.connections.find((c) => c.uuid.toLowerCase() === guiUuid.toLowerCase());
@@ -641,17 +711,19 @@ export function destinationTools(deps, ctx) {
                 }
                 if (!name)
                     throw new Error('adt_create_destination: `name` is required (manual mode) or pass `guiUuid` to import a GUI connection.');
-                if (!url)
-                    throw new Error('adt_create_destination: `url` is required (manual mode) or pass `guiUuid` to import a GUI connection.');
+                if (!url && !bridgeMode)
+                    throw new Error('adt_create_destination: `url` is required (manual mode), pass `guiUuid` to import a GUI connection, or use bridge mode (bridgeAshost/bridgeUrl).');
                 let parsedUrl;
-                try {
-                    parsedUrl = new URL(url);
-                }
-                catch {
-                    throw new Error(`adt_create_destination: \`url\` is not a valid absolute URL: ${url}`);
-                }
-                if (parsedUrl.protocol !== 'http:' && parsedUrl.protocol !== 'https:') {
-                    throw new Error(`adt_create_destination: \`url\` must be http(s), got ${parsedUrl.protocol}`);
+                if (!bridgeMode) {
+                    try {
+                        parsedUrl = new URL(url);
+                    }
+                    catch {
+                        throw new Error(`adt_create_destination: \`url\` is not a valid absolute URL: ${url}`);
+                    }
+                    if (parsedUrl.protocol !== 'http:' && parsedUrl.protocol !== 'https:') {
+                        throw new Error(`adt_create_destination: \`url\` must be http(s), got ${parsedUrl.protocol}`);
+                    }
                 }
                 if (/\s/.test(name) || /[\/\\]/.test(name)) {
                     const slug = destinationNameFromLabel(name);
@@ -670,7 +742,13 @@ export function destinationTools(deps, ctx) {
                         `Fix the cause (${fixHint}), ` +
                         'pass an explicit reachable url, or re-run with force: true to save it anyway.');
                 }
-                const destOut = { name, url: parsedUrl.toString().replace(/\/+$/, '') };
+                const destOut = bridgeMode
+                    ? { name }
+                    : { name, url: parsedUrl.toString().replace(/\/+$/, '') };
+                if (bridgeMode) {
+                    destOut.bridge = { ...bridge };
+                    validateDestinationTransport({ name, bridge: destOut.bridge });
+                }
                 const description = trimmedArgStr(args.description);
                 if (description !== undefined)
                     destOut.description = description;

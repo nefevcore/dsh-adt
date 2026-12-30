@@ -43,6 +43,7 @@ export function readTools(deps, ctx) {
     const { registry } = deps;
     const readObject = defineTool({
         name: 'adt_read_object',
+        access: 'read',
         description: 'Read the source code and metadata of an ABAP development object — classes (CLAS), interfaces (INTF), ' +
             'programs and includes (PROG), function groups (FUGR), CDS views (DDLS), tables/structures (TABL/STRU). ' +
             'Structured metadata objects (MSAG/DOMA/DTEL/TTYP) are refused with a pointer to adt_read_structure; ' +

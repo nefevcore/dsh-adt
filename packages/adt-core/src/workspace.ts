@@ -182,12 +182,31 @@ function renderWorkspaceConfig(layer: Partial<PluginConfig>, profile: HostProfil
 function renderDestination(dest: DestinationConfig, lines: string[], profile: HostProfile | undefined): void {
   const record = dest as unknown as Record<string, unknown>;
   lines.push(`  - name: ${scalar(dest.name)}`);
-  lines.push(`    url: ${scalar(dest.url)}`);
+  if (dest.url !== undefined) {
+    lines.push(`    url: ${scalar(dest.url)}`);
+  }
   const templates: KeyTemplate[] = [];
   const emit = (key: string, template: KeyTemplate): void => {
     if (record[key] !== undefined) lines.push(`    ${key}: ${scalar(record[key])}`);
     else templates.push(template);
   };
+
+  // RFC bridge transport block (docs/rfc-bridge-destination-plan.md §3): a
+  // destination carrying it routes ADT over SADT_REST_RFC_ENDPOINT instead of
+  // direct ICM HTTP (url then optional). Ignore schemastery's minted empty {}.
+  if (record.bridge !== undefined && Object.keys(record.bridge as object).length > 0) {
+    const bridge = record.bridge as Record<string, unknown>;
+    lines.push('    bridge:');
+    if (bridge.ashost !== undefined) lines.push(`      ashost: ${scalar(bridge.ashost)}`);
+    if (bridge.sysnr !== undefined) lines.push(`      sysnr: ${scalar(bridge.sysnr)}`);
+    if (bridge.saprouter !== undefined) lines.push(`      saprouter: ${scalar(bridge.saprouter)}`);
+    if (bridge.url !== undefined) lines.push(`      url: ${scalar(bridge.url)}`);
+  } else {
+    templates.push({
+      label: 'bridge:',
+      description: 'ADT-over-RFC transport for RFC-only systems (ashost+sysnr = managed; url = external bridge) — activation/debugger hard-blocked',
+    });
+  }
 
   emit('description', {
     label: 'description: ',

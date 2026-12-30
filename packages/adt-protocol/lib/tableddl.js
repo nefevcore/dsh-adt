@@ -10,6 +10,29 @@
  * generated DDL. Field descriptions become `@EndUserText.label` annotations;
  * anything the format cannot express is rejected here, not silently dropped.
  */
+/**
+ * SAP reserves the 2nd and 3rd character of DDIC table/structure names: an
+ * underscore there is rejected by the backend with HTTP 422 "Underscore not
+ * permitted at 2nd or 3rd position" (deloitte-kic S4C, 2026-10-30 — `ZS_168013_EMP`
+ * and `ZT_168013_EMP` were refused while the same name with the infix right
+ * after the prefix, `ZS168013_EMP`, was accepted). Catching it client-side
+ * turns a wasted create round-trip into an actionable message.
+ *
+ * Domains and data elements are NOT subject to the rule (`ZD_168013_STATUS`
+ * was accepted), so this check is only wired into table/structure creation.
+ */
+export function ddicNameProblem(name) {
+    const upper = name.toUpperCase();
+    if (upper.length < 3)
+        return undefined;
+    const position = upper[1] === '_' ? 2 : upper[2] === '_' ? 3 : 0;
+    if (!position)
+        return undefined;
+    // Drop exactly the offending underscore: ZT_168013_EMP → ZT168013_EMP.
+    const suggestion = upper[1] === '_' ? `${upper[0]}${upper.slice(2)}` : `${upper[0]}${upper[1]}${upper.slice(3)}`;
+    return (`the underscore at position ${position} is not permitted for tables/structures ` +
+        `(SAP reserves the 2nd and 3rd character); try "${suggestion}" instead of "${upper}"`);
+}
 /** Map one field's type code to the DDL type expression. */
 export function mapTableFieldType(field) {
     const t = field.type.toUpperCase();
@@ -25,6 +48,15 @@ export function mapTableFieldType(field) {
         case 'CURR':
         case 'QUAN':
             return `abap.dec(${length || 15},${Math.max(Math.floor(field.decimals ?? 2), 0)})`;
+        case 'CUKY':
+            // Currency key — fixed length 5, no parameter in DDIC 2.0 DDL.
+            return 'abap.cuky';
+        case 'UNIT':
+            return `abap.unit(${length || 3})`;
+        case 'LANG':
+            return 'abap.lang';
+        case 'CLNT':
+            return 'abap.clnt';
         case 'INT1':
             return 'abap.int1';
         case 'INT2':
@@ -81,6 +113,10 @@ export function generateTableDdl(request) {
     }
     if (name.length > 30) {
         throw new Error(`table name '${name}' is longer than 30 characters`);
+    }
+    const nameProblem = ddicNameProblem(name);
+    if (nameProblem) {
+        throw new Error(`table name '${name}': ${nameProblem}`);
     }
     if (!Array.isArray(request.fields) || request.fields.length === 0) {
         throw new Error('at least one field is required for table creation');

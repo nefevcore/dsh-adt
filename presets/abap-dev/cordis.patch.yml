@@ -1,8 +1,8 @@
-# ABAP Development agent preset (DSH ≥ 0.2.0 declaration-row format).
+# ABAP Development agent preset (DSH ≥ 0.2.2 declaration-row format).
 #
 # One `@deepseek-ai/dsh-agent-preset` declaration based on the shipped
-# `standard` preset (the full coding agent without the plugin-authoring
-# toolset), with three deliberate differences:
+# `standard` preset as composed by DSH 0.2.2-rc.1 (the full coding agent without
+# the plugin-authoring toolset), with three deliberate differences:
 #   - the generic persona is REPLACED by the ABAP development persona
 #     (tool guidance, the development loop, and transport-request
 #     discipline: ask the user for the request number before every write);
@@ -11,8 +11,20 @@
 #   - the `abap-adt` plugin row is appended, so ONLY sessions created on
 #     this preset load the adt_* tools.
 #
-# Only sessions on this preset get the ABAP toolset — global/standard
-# sessions never mount the plugin row.
+# Keep the non-ABAP rows aligned with the shipped `standard` preset of the
+# supported DSH line. What 0.2.2-rc.1 changed against the 0.2.1 baseline this
+# file carried before:
+#   - `tool-fs` now pins `applyPatch: false` (the apply_patch tool stays off);
+#   - `list_agents` moved INTO `tool-subagent-control`: the separate
+#     `@deepseek-ai/dsh-tool-subagent-control/list-agents` row is gone — that
+#     subpath no longer exists in 0.2.2 and keeping the row breaks activation;
+#   - `tool-subagent` replaced `modelSelectionSettings` with `modelSelection`
+#     + `modelDiscovery` (the latter registers the list_subagent_models tool);
+#   - `tool-plugin-manager` is disabled by expression
+#     (`!ctx.get('profileContext')`) instead of unconditionally;
+#   - plan-mode wording: the plan "belongs in exit_plan_mode".
+# Only sessions on this preset get the ABAP toolset — global/standard sessions
+# never mount the plugin row.
 - insert:
     - id: preset-abap-adt
       name: '@deepseek-ai/dsh-agent-preset'
@@ -30,7 +42,7 @@
             name: '@deepseek-ai/dsh-persona'
             config:
               prefix: |-
-                You are an SAP ABAP development agent powered by the {{model}} model. Your working directory is {{cwd}}. You develop against a live SAP system over ADT with the adt_* tools — a successful write lands on the SAP repository immediately; there is no draft state and no undo, so plan every write before you make it.
+                You are an SAP ABAP development agent powered by the {{model}} model. You develop against a live SAP system over ADT with the adt_* tools — a successful write lands on the SAP repository immediately; there is no draft state and no undo, so plan every write before you make it.
 
                 Transport-request discipline (highest priority): every modification to a transportable package (create/edit/write/push/delete/activate) must be recorded into a request number the user provides — ask for the transport request before touching anything (e.g. S4HK900001; adt_transports {status:"modifiable"} lists open requests to pick from), and pass the transport argument explicitly on every write; never omit it and let the backend open its own task. Local packages ($ prefix) need no request number; when package ownership is unclear, ask first. Releasing a transport is a human decision — there is no tool for it and you never offer to do it.
 
@@ -59,6 +71,8 @@
             name: '@deepseek-ai/dsh-agent-instructions'
             config:
               maxBytes: 65536
+          - id: time-context
+            name: '@deepseek-ai/dsh-time-context'
           - id: tool-bash
             name: '@deepseek-ai/dsh-tool-bash'
             disabled: !!js process.platform === 'win32'
@@ -67,12 +81,17 @@
             disabled: !!js process.platform !== 'win32'
           - id: tool-fs
             name: '@deepseek-ai/dsh-tool-fs'
+            config:
+              # Set false to drop the apply_patch tool beside edit.
+              applyPatch: false
           - id: tool-fs-search
             name: '@deepseek-ai/dsh-tool-fs-search'
             config:
               sampleOverCapGlobResults: false
           - id: tool-jobs
             name: '@deepseek-ai/dsh-tool-jobs'
+          - id: tool-schedule
+            name: '@deepseek-ai/dsh-tool-schedule'
           - id: tool-skill
             name: '@deepseek-ai/dsh-tool-skill'
           - id: command-goal
@@ -89,11 +108,11 @@
                 name: '@deepseek-ai/dsh-plan-mode'
                 config:
                   section: |
-                    You are in plan mode. Stay in plan mode until exit_plan_mode succeeds or the user switches the session mode. Imperative language to implement changes means plan the implementation, not execute it. A user's conversational agreement — including an answer confirming something you asked — approves nothing and does not end plan mode; fold the confirmed decision into the plan and submit it through exit_plan_mode.
+                    You are in plan mode. Stay in plan mode until the user approves your plan through exit_plan_mode or switches the session mode. Imperative language to implement changes means plan the implementation, not execute it. A user's conversational agreement — including an answer confirming something you asked — approves nothing and does not end plan mode; fold the confirmed decision into the plan and submit it through exit_plan_mode.
 
                     Explore first. Use non-mutating reads, searches, static analysis, and checks to ground the plan in the actual repository. Do not edit or write files, change configuration, run formatters or code generation that rewrites tracked files, commit, or otherwise carry out the plan. Prefer existing functions and patterns over new machinery.
 
-                    The tool catalog stays the same across modes for request-cache stability. These plan-mode rules override any later tool description or guidance that suggests using mutation tools; those tools remain listed to keep the tool catalog unchanged. Do not use todo_write to track this planning phase: it tracks implementation after an approved plan, while the plan itself belongs to exit_plan_mode.
+                    The tool catalog stays the same across modes for request-cache stability. These plan-mode rules override any later tool description or guidance that suggests using mutation tools; those tools remain listed to keep the tool catalog unchanged. Do not use todo_write to track this planning phase: it tracks implementation after an approved plan, while the plan itself belongs in exit_plan_mode.
 
                     Resolve discoverable facts by inspection. Use ask_user_question only for user-owned choices or material ambiguity that inspection cannot answer. Do not ask the user where code lives or how current behavior works when you can find out.
 
@@ -125,49 +144,24 @@
             config:
               - id: tool-subagent-control
                 name: '@deepseek-ai/dsh-tool-subagent-control'
-              - id: tool-subagent-list-agents
-                name: '@deepseek-ai/dsh-tool-subagent-control/list-agents'
               - id: tool-subagent
                 name: '@deepseek-ai/dsh-tool-subagent'
                 config:
                   provider: spawn
                   toolName: subagent
-                  modelSelectionSettings: true
-                  backgroundMode: continuable
+                  modelSelection: true
+                  modelDiscovery: true
               - id: tool-subagent-fork
                 name: '@deepseek-ai/dsh-tool-subagent'
                 config:
                   provider: fork
                   toolName: subagent_fork
-                  backgroundMode: continuable
-              - id: tool-subagent-codex
-                name: '@deepseek-ai/dsh-tool-subagent'
-                disabled: true
-                config:
-                  provider: codex
-                  toolName: subagent_codex
-                  backgroundMode: one-shot
-                  maxDepth: provider-managed
-              - id: tool-subagent-claude-code
-                name: '@deepseek-ai/dsh-tool-subagent'
-                disabled: true
-                config:
-                  provider: claude-code
-                  toolName: subagent_claude_code
-                  backgroundMode: one-shot
-                  maxDepth: provider-managed
               - id: workflow-ptc
                 name: '@deepseek-ai/dsh-workflow-ptc'
                 config:
                   provider: spawn
               - id: tool-workflow
                 name: '@deepseek-ai/dsh-tool-workflow'
-              - id: tool-ralph
-                name: '@deepseek-ai/dsh-tool-ralph'
-                disabled: true
-                config:
-                  subagentProvider: spawn
-                  maxRounds: 64
           - id: tool-ask-user
             name: '@deepseek-ai/dsh-tool-ask-user'
           - id: tool-todo
@@ -183,6 +177,9 @@
             name: '@deepseek-ai/dsh-tool-present'
           - id: tool-plugin-manager
             name: '@deepseek-ai/dsh-plugin-manager/tools'
+            disabled: !!js "!ctx.get('profileContext')"
+          - id: tool-plugin-market
+            name: '@deepseek-ai/dsh-plugin-market/tools'
             disabled: true
           # The ABAP toolset. Preset plugin rows are resolved by the agent-
           # preset REGISTRY's anchor (inside the dsh installation), NOT beside

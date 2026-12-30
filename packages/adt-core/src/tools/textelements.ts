@@ -26,6 +26,7 @@ export function textElementTools(deps: ToolDeps) {
   return [
     defineTool({
       name: 'adt_read_textelements',
+      access: 'read',
       description:
         'Read the text elements of an ABAP program (PROG/REPT, SE38 selection-screen texts): text symbols (I, ' +
         'key 001/002… with max length), selection texts (S, parameter/select-option names) and list headings ' +

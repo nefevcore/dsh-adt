@@ -17,6 +17,7 @@ export function lockTools(deps: ToolDeps) {
 
   const lockInfo = defineTool({
     name: 'adt_lock_info',
+      access: 'read',
     description:
       'Read an object\'s lock state: whether it is locked for editing and by whom. ' +
       'Check before adt_write_object to avoid edit conflicts. Read-only (never acquires a lock). ' +
@@ -66,6 +67,7 @@ export function lockTools(deps: ToolDeps) {
 
   const unlockAll = defineTool({
     name: 'adt_unlock_all',
+    access: 'write',
     description:
       'Release residual ABAP edit locks held by this user. ADT locks can survive a crashed or interrupted tool ' +
       'call, blocking later edits with HTTP 403 EU510 until removed in SM12. Replays the plugin\'s persistent lock ' +

@@ -40,6 +40,7 @@ export function objectTools(deps: ToolDeps) {
 
   const createObject = defineTool({
     name: 'adt_create_object',
+      access: 'write',
     description:
       'Create a new ABAP development object: class (CLAS), interface (INTF), program (PROG), CDS view (DDLS), ' +
       'table (TABL), structure (STRU), domain (DOMA), data element (DTEL), table type (TTYP), message class ' +
@@ -353,6 +354,7 @@ export function objectTools(deps: ToolDeps) {
 
   const deleteObject = defineTool({
     name: 'adt_delete_object',
+    access: 'write',
     description:
       'Delete an ABAP development object (modern deletion service, legacy `_action` fallback). Irreversible — ' +
       'prefer deactivation or transport-based removal when unsure. Subject to the permission policy.',

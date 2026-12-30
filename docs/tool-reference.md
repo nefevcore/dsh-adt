@@ -1,6 +1,6 @@
 # adt_* 工具清单 — 入参 / 返回参考
 
-> 覆盖 `@nefevcore/abap-adt-dsh-plugin` 当前注册的全部 **32 个工具**（`adt_release_transport` 已按评审意见移除：释放传输是人工决策，协议客户端能力保留但不暴露给 Agent；`adt_batch_checks` 已由协议级 `adt_batch` + `adt_release_gate` 取代；0.9.0 精简批次：9 个 CRUD 工具并入 `adt_object_*` 四件套，`adt_push_object` 并入 edit 的 `sourceFile`，文本元素读取并入 read 的 `part`，list/get 三对与调试器五件套各并为单工具——见 `docs/tool-consolidation-plan.md`）。
+> 覆盖 `@nefevcore/abap-adt-dsh-plugin` 当前注册的全部 **37 个工具**（0.14.0 吸纳 SAP 官方 ADT MCP 工具面后新增 5 个：`adt_object_types` / `adt_quickfix` / `adt_atc_exemption` / `adt_gateway_errors` / `adt_transport_diff`；`adt_release_transport` 已按评审意见移除：释放传输是人工决策，协议客户端能力保留但不暴露给 Agent；`adt_batch_checks` 已由协议级 `adt_batch` + `adt_release_gate` 取代；0.9.0 精简批次：9 个 CRUD 工具并入 `adt_object_*` 四件套，`adt_push_object` 并入 edit 的 `sourceFile`，文本元素读取并入 read 的 `part`，list/get 三对与调试器五件套各并为单工具——见 `docs/tool-consolidation-plan.md`）。
 > 标记约定：🛡 = 经过**目标目的地**的权限策略校验；⏱ = 自定义超时；🔒 = 声明 `isConcurrencySafe`（可并发/只读）。
 > 通用参数 `destination`（string，可省略 = 默认目的地）适用于除 `adt_local_check` / `adt_permissions` / `adt_list_destinations` / `adt_list_gui_connections` / `adt_create_destination` 外的所有工具，下表不再重复。
 > 通用对象引用三元组：`objectUri`（精确 URI，优先）/ `name` / `type`（短码或 ADT 形式，如 CLAS 或 CLAS/OC）。
@@ -73,6 +73,13 @@
 - **入参**：对象三元组；`enableAllTypes`（bool，默认 false；true 明显变慢）。
 - **返回**：`objectUri, totalReferences, note?, references[] { name, type, uri, packageName?, responsible?, usageInformation? }`。
 
+## 2a. 创建侧发现（1）
+
+### adt_object_types 🔒
+创建侧发现，**单工具两形**：**不传 `name`** = 后端权威的可创建对象类型目录（`POST /repository/typestructure`：标签、名称最大长度、URI 模板、每类型的 create/validate capabilities——回答「在这个系统上我能建什么」）；**传 `name` + `type`** = 服务端创建前校验（dry run：重名、命名空间与保留名；`SEVERITY=ERROR` = 这样建会失败）。只读——校验绝不写入。
+- **入参**：list 形：`category`（只列该类别）；validate 形：`name`、`type`（短码或完整 ADT 形式，如 CLAS / `PROG/P`）、`description`、`packageName`、`parentName`（FUNC 的函数组）。
+- **返回**：list 形 `count, types[] { objectType, label?, category?, nameMaxLength?, parentObjectType?, uriTemplate?, capabilities?[] }`；validate 形 `validation { severity?, shortText?, ok }`（`ok` = 创建会被接受）。
+- **真机要点**（deloitte-kic）：目录 559 个类型；`objtype` 要完整 ADT 形式（如 `PROG/P`）、`packagename` 必填；重名由后端以 HTTP 400 异常回传，工具转为校验失败结果。
 ## 3. 对象 CRUD — fs_ops 四工具（4）
 
 > A 组处置（0.9.0）：原 9 个 CRUD 工具（read/write/edit_object、create/delete_object、read/write_structure、package_content、crud 门面）已并为下面四个工具的内部引擎——签名统一 `(type, name)`，**端点由工具层解析，永不传 URI**。
@@ -113,7 +120,7 @@ create-or-override：`type + name + description/packageName + 内容`一步建�
 - **⚠ include 级联**（Agent 实测反馈）：**PROG 主程序 / FUGR 激活成功 ≠ 程序完整激活**——多数后端不级联激活其 include（TOP/SCR 等），工具只报告请求对象本身的结果。做法：**把主对象和全部 include 一起放进 `objects` 一次提交**（本工具天然支持批量），存疑时用 `adt_version_diff`（saved vs active）复核残余非激活对象。成功激活 PROG/FUGR 时输出会带此提示。
 - **激活失败时**：hints 提示 `adt_check` 通过不是激活会过的依据（preaudit 范围更宽），错误带行号/错误码，修复后将**全部相关对象**一起重新激活。
 
-## 5. 测试与 ATC（3）
+## 5. 测试、ATC 与自动修正（5）
 
 ### adt_run_unit_tests ⏱330s
 运行 ABAP Unit（提交→轮询→JUnit 解析在客户端内完成）。
@@ -133,6 +140,16 @@ ATC run 自省，**单工具两形**：**无 `displayId`** = 列系统上已存�
 - **后端差异**：多数要求至少一个过滤条件（缺省发当前用户），**子集实现只接受无参数查询**（任何过滤参数 400）——被拒的过滤自动回退无参数重试。
 - **P1–P4 汇总以 list 形为准**（impc-dev 实战：单结果体不带 aggregates，明细里 P1–P4 恒 0）。
 
+### adt_quickfix 🔒
+ADT quickfix 服务，**两步合一**——ATC / 语法 finding 背后的自动修正引擎。**步骤 1（evaluate）**：对象 + `line`/`column`（1 起行号，取自 `adt_check` / `adt_atc_runs` 的 finding 位置）→ 后端在该位置提供的提案（label + description + proposal uri）。**步骤 2（apply）**：回传选中的 `proposalUri`（+ evaluate 回显的 `userContent`）→ 文本替换增量**与已打补丁的源码**。**quickfix 服务绝不落库**——补丁源码经 `adt_object_edit` / `adt_object_write` 持久化（策略/锁链路仍是唯一写路径）。
+- **入参**：对象三元组；`line`*；`column`（默认 1）；`proposalUri`（apply 步骤）；`userContent`（apply 步骤，原样回传）。
+- **返回**：`objectUri, position`；evaluate 形 `proposals[] { uri, name?, description? }`；apply 形 `deltas[] { uri?, start?, end?, content }, patchedSource, applied, skipped[], note?`——范围落在源码之外的 delta 记入 `skipped`，不静默。
+
+### adt_atc_exemption 🛡
+ATC 豁免治理流——**豁免是「申请 + 人工审批」**，审批本身不在工具族内。`action=findings` + `runId`：该 run 的 worklist 形态 finding（带 `markerId` = quickfixInfo 与 checksum）；`action=proposal` + `markerId`：预填的豁免申请（finding、包、建议审批人、原因、限制）——只读；`action=approvers`：候选审批人；`action=reasons`：有效豁免原因及「说明是否必填」标志；`action=submit` + `markerId` + `justification`（+ `approver` / `reason` / `notify`）：提交修订后的申请——**需 `confirm: true`**，提交后对审批人可见。
+- **入参**：`action`*（findings / proposal / approvers / reasons / submit）；`runId`；`markerId`；`approver`；`reason`；`justification`；`notify`（never / on_rejection / always）；`confirm`。
+- **返回**：`action`；findings 形 `findings[] { markerId, checksum, checkId, checkTitle, priority, objectName, objectType, message }`；proposal 形 `proposal { finding{}, package?, approver?, reason?, restriction? { thisFindingEnabled, rangeOfFindingsEnabled, restrictByObject, restrictByPackage, restrictByCheck } }`；`approvers[] { name, title? }`；`reasons[] { id, title, justificationMandatory }`；submit 形 `submitted, severity?, message?`。
+- **治理**：与「建传输请求」同一层级——与用户就说明文字达成一致后再提交。
 ## 6. 传输与版本（4）
 
 > **已移除 `adt_release_transport`**：释放传输不可逆且需要人工判断（导入顺序/窗口/缓冲区状态），Agent 应把一切准备到「可释放的请求」，最后一步留给人。协议客户端 `releaseTransport()` 保留。
@@ -156,6 +173,12 @@ ATC run 自省，**单工具两形**：**无 `displayId`** = 列系统上已存�
 - **返回**：`objectUri, identical, pendingChanges?（仅默认比对时：true = 有未激活改动）, fromLabel, toLabel, diff, versions[]`。
 - **修正记录**：旧版默认取版本 feed 的第一条当作「最新版」并误把普通读取当 active——真实后端 feed 顺序不保证、有 inactive 版时普通读取返回 saved,导致比对双方都不对（如取到最老的 00000 且恒报 identical）。现两侧语义显式化。
 
+### adt_transport_diff 🔒
+传输请求**内容**的 unified diff——人工释放决策前的评审材料。对请求里每个对象：取版本历史，选出「存入本请求的版本」与其前一版本，取两版源码在客户端本地 diff（**无服务端 diff 端点**，SAP 官方 ADT MCP 同样是合成）。只读；释放仍是人工决策。DDIC 非源码对象（DOMA/DTEL/TABL 元数据、包）无纯源码——列为已变更但无文本 diff。
+- **入参**：`number`*（请求号或任务号——任务号解析到父请求并 note 说明）；`objects`（可选对象名白名单，不区分大小写）；`context`（diff 上下文行数，默认 3，钳 0–10）。
+- **返回**：`number, objectCount, diffed, results[] { name, type?, status（diffed | changed-no-source | no-versions | no-version-in-request | skipped | error）, added?, removed?, diff?, note? }, note?`。
+- **合成细节**（deloitte-kic 实测）：真实 CTO 后端的条目不带对象 URI——按类型的 URI 模板自行解析；跨任务重复的对象与 `RELE` 释放说明伪条目去重/跳过。
+- **策略**：enableTransports 开关 + `allowedTransports` 白名单。
 ## 7. 锁（2）
 
 ### adt_lock_info 🔒
@@ -206,6 +229,10 @@ ABAP 短转储（ST22）读取，**单工具两形**：**无 `dumpId`** = 转储
 - **返回**：list 形 `count, note?, dumps[] { id, title, category?, user?, updatedAt? }`；detail 形 `id, view, title?, sections[] { name, value }, raw?`。
 - **满页判定（多取一行）**：list 形实际请求 `top+1` 行——多出一行即说明"还有更多"，note 写 `showing N, and there may be more; raise top, or page with skip=… / narrow by user / from / to`；恰好 N 行与"N 行还有更多"区分开，不编造总数。
 
+### adt_gateway_errors 🔒
+SAP Gateway 错误日志（`/sap/bc/adt/gw/errorlog` feed）——`adt_dumps`（ST22）的 OData 对应物：OData 服务 / 服务绑定 / ICF 请求失败而转储 feed 里什么都没有时看这里。**单工具两形**：**不同时传 `type` + `transactionId`** = 过滤后的 feed（按用户、时间段过滤，`top`/`skip` 分页）；**两者都传**（均来自 feed）= 单条错误详情——失败服务信息（命名空间 / 名称 / 版本 / 组）、错误上下文与抛出的异常、错误行附近的源码摘录、ABAP 调用栈。只读。
+- **入参**：`type` + `transactionId`（详情形）；`user`；`from`/`to`（YYYYMMDD 或 YYYYMMDDHHMMSS）；`top`（默认 20，钳 1–100）；`skip`。
+- **返回**：list 形 `count, note?, errors[] { type, transactionId, shortText, package?, applicationComponent?, dateTime?, user?, client?, requestKind? }`；detail 形 `detail { type, transactionId, shortText, service? { namespace, serviceName, serviceVersion, groupId, … }, errorInfo?, exceptions?[] { type, text, raiseLocation }, sourceLines?[] { number, content, isError }, errorLine?, callStack?[] { number, event, program, name, line } }`。
 ## 8c. 文本元素（并入 read 的 part）
 
 > **C 组处置（0.9.0）**：文本元素读取已并入 `adt_object_read {part:"textelements"}`——见 §3 的 adt_object_read 条目。

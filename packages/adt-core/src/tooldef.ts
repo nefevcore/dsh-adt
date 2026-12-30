@@ -646,6 +646,13 @@ export interface DefineToolOptions<S extends ParameterSchemaSpec, O extends Valu
   };
   /** Optional positive cooperative timeout budget in milliseconds. */
   readonly timeoutMs?: number;
+  /**
+   * Governance classifier surfaced to the model: `read` = the tool never
+   * changes system state (SAP's official MCP toolset annotates every tool
+   * with its cost/risk the same way); `write` = the tool can change system
+   * state and is policy-checked. Appended to the description as a suffix.
+   */
+  readonly access?: 'read' | 'write';
   /** Pure classifier for sibling overlap (host scheduler hint). */
   isConcurrencySafe?(args: InferArgs<S>): boolean;
   /** Replay presenter for logged results (a ready view or `undefined`). */
@@ -671,6 +678,7 @@ export interface DefinedTool {
     presentationMeta?(args: Record<string, unknown>, value: unknown): JsonValue;
   };
   timeoutMs?: number;
+  access?: 'read' | 'write';
   isConcurrencySafe?(args: Record<string, unknown>): boolean;
   presentResult?(args: Record<string, unknown>, result: unknown): ToolResultView | undefined;
   execute(args: Record<string, unknown>, exec: ToolExec): Promise<unknown>;
@@ -710,7 +718,12 @@ export function defineTool<const S extends ParameterSchemaSpec, const O extends 
 
   const tool: DefinedTool = {
     name: options.name,
-    description: options.description,
+    description:
+      options.access === 'read'
+        ? `${options.description} [READ-ONLY — no policy gate, never changes system state]`
+        : options.access === 'write'
+          ? `${options.description} [MUTATING — policy-checked; verify adt_permissions before use]`
+          : options.description,
     parameters,
     output: {
       schema: outputSchema,
@@ -726,6 +739,7 @@ export function defineTool<const S extends ParameterSchemaSpec, const O extends 
         : {}),
     },
     ...(options.timeoutMs !== void 0 ? { timeoutMs: options.timeoutMs } : {}),
+    ...(options.access !== void 0 ? { access: options.access } : {}),
     async execute(args, exec) {
       const violations = validate(args);
       if (violations.length > 0) throw new ToolArgsError(violations);

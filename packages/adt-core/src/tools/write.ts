@@ -15,6 +15,7 @@ import { defineTool, type AdtFileSystem, type ToolHost } from '../tooldef.js';
 import type { AdtClient, AdtObjectRef } from '@nefevcore/abap-adt-protocol';
 import type { RegistryDestination } from '../registry.js';
 import type { LockLedger } from '../locks.js';
+import { TRANSPORT_ACTIVATE_UNSUPPORTED } from './common.js';
 import {
   hashSource,
   loadSnapshot,
@@ -292,16 +293,27 @@ async function lockedWritePipeline(
   let activated = false;
   let activation: WriteStatus['activation'];
   if (params.activate && succeeded) {
-    try {
-      const act = await entry.client.activate([params.ref], {
-        transport: effectiveTransport ?? undefined,
-        signal: params.signal,
-      });
-      activated = act.success;
-      activation = activationSummary(act);
-    } catch (error) {
+    // Transport gate (plan §4.6): the RFC bridge cannot activate (silent
+    // no-op) — keep the object saved-as-inactive and report that honestly
+    // instead of letting a 200 read as success.
+    if (entry.transport === 'bridge' || !entry.capabilities.activate) {
       activated = false;
-      activation = { success: false, message: (error as Error).message };
+      activation = {
+        success: false,
+        message: TRANSPORT_ACTIVATE_UNSUPPORTED,
+      };
+    } else {
+      try {
+        const act = await entry.client.activate([params.ref], {
+          transport: effectiveTransport ?? undefined,
+          signal: params.signal,
+        });
+        activated = act.success;
+        activation = activationSummary(act);
+      } catch (error) {
+        activated = false;
+        activation = { success: false, message: (error as Error).message };
+      }
     }
   }
   return {
@@ -781,6 +793,7 @@ export function writeTools(deps: ToolDeps, ctx: ToolHost) {
 
   const writeObject = defineTool({
     name: 'adt_write_object',
+      access: 'write',
     description:
       'Replace the source code of an existing ABAP development object. Locks, updates and unlocks automatically; ' +
       'set `activate: true` to activate in the same call. Subject to the permission policy ' +
@@ -879,6 +892,7 @@ export function writeTools(deps: ToolDeps, ctx: ToolHost) {
 
   const editSource = defineTool({
     name: 'adt_edit_object',
+    access: 'write',
     description:
       'Replace part of an existing source object — DSH-`edit` style, without uploading the whole object: ' +
       'locks, patches, writes back, unlocks; optionally activates. ' +
@@ -1154,6 +1168,7 @@ export function writeTools(deps: ToolDeps, ctx: ToolHost) {
    */
   const pushObject = defineTool({
     name: 'adt_push_object',
+    access: 'write',
     description:
       'Upload a locally edited object snapshot to the server with conflict verification — the push half of ' +
       'pull→edit-local→push. Workflow: adt_read_object (creates the local snapshot, path in `localCopy`) → ' +

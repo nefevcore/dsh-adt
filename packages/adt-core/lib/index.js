@@ -45,6 +45,9 @@ import { objectTools } from './tools/objects.js';
 import { lifecycleTools } from './tools/lifecycle.js';
 import { testingTools } from './tools/testing.js';
 import { atcRunTools } from './tools/atc_runs.js';
+import { atcExemptionTools } from './tools/atc_exemption.js';
+import { quickfixTools } from './tools/quickfix.js';
+import { creatableTypeTools } from './tools/createtypes.js';
 import { transportTools } from './tools/transports.js';
 import { packageTools } from './tools/packages.js';
 import { batchTools } from './tools/batch.js';
@@ -56,6 +59,7 @@ import { versionTools } from './tools/versions.js';
 import { gateTools } from './tools/gate.js';
 import { policyTools } from './tools/policy.js';
 import { dumpTools } from './tools/dumps.js';
+import { gatewayErrorTools } from './tools/gatewayerrors.js';
 import { executeTools } from './tools/execute.js';
 import { structureTools } from './tools/structure.js';
 import { destinationTools } from './tools/destinations.js';
@@ -133,8 +137,10 @@ export const CONSOLIDATION_MIGRATION = {
     adt_debug_set_variable: "adt_debug {action:'setVariable', name, value}",
 };
 /**
- * Build the FULL `adt_*` tool catalog: 28 dedicated tools plus the four
- * fs_ops tools (write/read/edit/delete × type) — 32 registered. The nine
+ * Build the FULL `adt_*` tool catalog: the dedicated tools plus the four
+ * fs_ops tools (write/read/edit/delete × type). The registered count is
+ * pinned by `test/agent_extras.test.ts`, and `test/docs_catalog.test.ts`
+ * keeps every document that states it in step. The nine
  * CRUD-era group-A tools and the textelements tool (group C) are BUILT as
  * internal engines (their full policy/OCC/lock chains feed the four fs_ops
  * tools) but NOT registered; the D/E consolidations happen inside their own
@@ -159,7 +165,10 @@ export function assembleAdtTools(deps, host) {
         ...lifecycleTools(deps),
         ...testingTools(deps),
         ...atcRunTools(deps),
+        ...atcExemptionTools(deps),
         ...transportTools(deps),
+        ...creatableTypeTools(deps),
+        ...quickfixTools(deps),
         ...batchTools(deps, host),
         ...localTools(deps, host),
         ...whereUsedTools(deps),
@@ -169,6 +178,7 @@ export function assembleAdtTools(deps, host) {
         ...gateTools(deps),
         ...policyTools(deps),
         ...dumpTools(deps),
+        ...gatewayErrorTools(deps),
         ...executeTools(deps),
         ...selfcheckTools(deps),
         ...debuggerTools(deps),
@@ -192,8 +202,12 @@ export { typeRegistryRows, typeRegistryTypes, typeRegistryRow, typeRegistryRowsF
 export { FS_VERBS, FS_MATRIX, fsObjectTypes, fsCell, fsVerbsFor, fsUnsupportedMessage, renderFsMatrixTable, renderFsMatrixCard, } from './fsmatrix.js';
 // --- Object-reference resolution helpers (ADT type codes ↔ URIs ↔ names) ---
 export { TYPE_MAP, normalizeType, refFromName, resolveObject, resolveObjects, typeLabel, } from './resolve.js';
+// --- Line diffs (also used by the DSH ABAP Workbench to render adt_* edits) ---
+export { diffLines, unifiedDiff } from './tools/versions.js';
 // --- Config layering (schema defaults < composition < files < workspace) ---
 export { Config, builtinDefaults, composeLayers, resolveEffectiveConfig, loadExternalConfigFile, parseExternalConfigText, validateExternalConfig, workspaceConfigCandidates, workspaceConfigPath, DEFAULT_WORKSPACE_CONFIG_DIR, passwordRefNames, expandHomePath, resolveConfigFilePath, dshHome, autoDiscoverConfigFile, } from './config.js';
+export { resolveTransport, validateDestinationTransport, bridgeOf, ConfigError } from './config.js';
+export { BridgeManager, openRfcVersion } from './bridge.js';
 // --- Tool-definition vocabulary (see tooldef.ts) ---
 export { defineTool, parameterSpecToJsonSchema, valueSpecToJsonSchema, ToolArgsError, } from './tooldef.js';
 //# sourceMappingURL=index.js.map

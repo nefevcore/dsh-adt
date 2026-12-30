@@ -95,6 +95,7 @@ export function versionTools(deps) {
     return [
         defineTool({
             name: 'adt_version_diff',
+            access: 'read',
             description: 'Compare two versions of an object and return a unified diff. DEFAULT: saved (current source, inactive ' +
                 'when one exists) vs active (last activated version) — i.e. exactly the changes that are NOT yet ' +
                 'activated; use it to verify activation leftovers after writing/activating (includes of a program too). ' +

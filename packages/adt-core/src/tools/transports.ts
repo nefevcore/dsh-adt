@@ -1,5 +1,7 @@
 import { defineTool } from '../tooldef.js';
 import { sessionCwd, DESTINATION_PARAM, OBJECT_REF_PARAMS, VERSION_FEED_META_PROPERTIES, destinationOf, isAdtServiceUnavailable, optStr, resolveToolObject, text, type ToolDeps } from './common.js';
+import { diffLines, unifiedDiff } from './versions.js';
+import { TYPE_MAP } from '../resolve.js';
 
 /** Transport item (contained object) schema shared by the list and one-request shapes of adt_transports. */
 const TRANSPORT_ITEM_SCHEMA = {
@@ -46,6 +48,7 @@ export function transportTools(deps: ToolDeps) {
 
   const objectVersions = defineTool({
     name: 'adt_object_versions',
+      access: 'read',
     description:
       'Read the version history (Atom feed) of a source object. Each version carries the transport request ' +
       '(or open task) it was saved into — a read-only way to map objects to transports without locking. ' +
@@ -126,6 +129,7 @@ export function transportTools(deps: ToolDeps) {
   // `number` = that request with its contained objects.
   const transports = defineTool({
     name: 'adt_transports',
+    access: 'read',
     description:
       'Transport requests (CTO, Transport Organizer / SE10 / SE09). WITHOUT `number`: the list of the current user\'s ' +
       'requests — number, status, category, owner and (optionally) contained objects. Use `status: "modifiable"` (or the ' +
@@ -291,5 +295,203 @@ export function transportTools(deps: ToolDeps) {
   // leave the final release to a person. The protocol client still implements
   // releaseTransport() for future, explicitly-gated use.
 
-  return [objectVersions, transports];
+  // adt_transport_diff — the review material for exactly that human decision:
+  // what changed in each object of a request. There is NO server-side diff
+  // endpoint (SAP's own ADT MCP tool and every community client synthesize
+  // it the same way): object list from the transport organizer + the version
+  // feed per object, pick the version saved into this request vs. its
+  // predecessor, fetch both contents, diff locally.
+  const transportDiff = defineTool({
+    name: 'adt_transport_diff',
+    access: 'read',
+    description:
+      'Unified diff of what a transport request CHANGED — the review material before the (human) release decision. ' +
+      'For every object in the request: fetch its version history, pick the version saved into this request and its ' +
+      'predecessor, and diff the two sources. Read-only; releasing stays a human decision (adt_release_transport is ' +
+      'deliberately not a tool). DDIC non-source objects (DOMA/DTEL/TABL metadata, packages) have no plain source — ' +
+      'they are listed as changed without a text diff. `objects` narrows to specific object names.',
+    parameters: {
+      number: { type: 'string', required: true, description: 'Transport request number, e.g. S4HK900001 (or a task number).' },
+      objects: {
+        type: 'array',
+        description: 'Optional allowlist of object names (case-insensitive) — omit to diff every object.',
+        items: { type: 'string' },
+      },
+      context: { type: 'integer', description: 'Unified-diff context lines (default 3, clamped to 0–10).' },
+      ...DESTINATION_PARAM,
+    },
+    output: {
+      schema: {
+        type: 'object',
+        additionalProperties: false,
+
+        properties: {
+          number: { type: 'string', required: true },
+          objectCount: { type: 'integer', required: true },
+          diffed: { type: 'integer', required: true },
+          results: {
+            type: 'array',
+            required: true,
+            items: {
+              type: 'object',
+              additionalProperties: false,
+
+              properties: {
+                name: { type: 'string', required: true },
+                type: { type: 'string' },
+                status: {
+                  type: 'string',
+                  required: true,
+                  description: 'diffed | changed-no-source | no-versions | no-version-in-request | skipped | error',
+                },
+                added: { type: 'integer' },
+                removed: { type: 'integer' },
+                diff: { type: 'string' },
+                note: { type: 'string' },
+              },
+            },
+          },
+          note: { type: 'string' },
+        },
+      },
+      render: (_args, value) => {
+        const lines = [`Transport ${value.number}: ${value.objectCount} objects, ${value.diffed} text-diffed`];
+        if (value.note) lines.push(`Note: ${value.note}`);
+        for (const r of value.results) {
+          lines.push('', `── ${r.name}${r.type ? ` (${r.type})` : ''} — ${r.status}`);
+          if (r.status === 'diffed') lines.push(`   +${r.added ?? 0} -${r.removed ?? 0}`);
+          if (r.note) lines.push(`   ${r.note}`);
+          if (r.diff) lines.push(r.diff);
+        }
+        return text(lines.join('\n'));
+      },
+    },
+    isConcurrencySafe: () => true,
+    execute: async (args, exec) => {
+      const entry = await registry.require(destinationOf(args), sessionCwd(exec));
+      entry.policy.assertTransportsEnabled('adt_transport_diff');
+      const number = optStr(args.number)!.trim();
+      entry.policy.assertTransportAllowed(number, 'adt_transport_diff');
+
+      const transport = await entry.client.getTransport(number, { signal: exec.signal });
+      const requestNumber = (transport.number ?? number).toUpperCase();
+      const allow = new Set(
+        (args.objects ?? []).map((n) => String(n).trim().toUpperCase()),
+      );
+      const context = Math.min(Math.max(Number(args.context ?? 3) || 0, 0), 10);
+
+      const items = (transport.items ?? []).filter(
+        (i) => allow.size === 0 || allow.has(i.name.trim().toUpperCase()),
+      );
+      const results: Array<{
+        name: string;
+        type?: string;
+        status: string;
+        added?: number;
+        removed?: number;
+        diff?: string;
+        note?: string;
+      }> = [];
+      let diffed = 0;
+      const notes: string[] = [];
+      if (transport.number && number.toUpperCase() !== requestNumber) {
+        notes.push(`requested ${number.toUpperCase()} resolved to request ${requestNumber}`);
+      }
+
+      const seen = new Set<string>();
+      for (const item of items) {
+        const base: { name: string; type?: string } = { name: item.name, type: item.type };
+        // Real CTO backends repeat objects across tasks and inject RELE
+        // release-note pseudo-items (deloitte-kic evidence) — dedupe, and
+        // skip the noise.
+        const key = `${item.type}/${item.name}`.toUpperCase();
+        if (item.type.toUpperCase() === 'RELE' || seen.has(key)) continue;
+        seen.add(key);
+        // Real organizer items carry NO object URI (only the mock does):
+        // derive it from the type's URI template when possible.
+        const typeKey = item.type.split('/')[0]?.toUpperCase() ?? '';
+        const uriPrefix = TYPE_MAP[typeKey]?.uriPrefix;
+        const objectUri = item.uri || (uriPrefix ? `${uriPrefix}${item.name.toLowerCase()}` : '');
+        if (!objectUri) {
+          results.push({ ...base, status: 'changed-no-source', note: 'no object URI and no known URI template for this type' });
+          continue;
+        }
+        let versions;
+        try {
+          versions = await entry.client.getVersions(objectUri, { signal: exec.signal });
+        } catch {
+          // Non-source objects (DDIC metadata, packages) have no version feed.
+          results.push({ ...base, status: 'changed-no-source', note: 'no version feed (non-source object)' });
+          continue;
+        }
+        // The feed is not reliably ordered — sort newest first (timestamp,
+        // then number desc), then find the version recorded into this request.
+        const sorted = [...versions].sort((a, b) => {
+          const ta = a.updatedAt ?? '';
+          const tb = b.updatedAt ?? '';
+          if (ta !== tb) return tb < ta ? -1 : 1;
+          return (b.versionId ?? '').localeCompare(a.versionId ?? '');
+        });
+        const requestSet = new Set([requestNumber]);
+        const currentIndex = sorted.findIndex((v) => v.transportRequest && requestSet.has(v.transportRequest.toUpperCase()));
+        if (currentIndex < 0) {
+          results.push({ ...base, status: 'no-version-in-request', note: 'no version recorded under this request (task-level numbers may differ)' });
+          continue;
+        }
+        // Predecessor: the next older version that is not the active baseline
+        // of the SAME request (00000 = ACTIVE entry).
+        let previous = sorted[ currentIndex + 1 ];
+        if (previous?.versionId === '00000' && previous.transportRequest && requestSet.has(previous.transportRequest.toUpperCase())) {
+          previous = sorted[currentIndex + 2];
+        }
+        const current = sorted[currentIndex]!;
+        if (!current.contentUri || !previous?.contentUri) {
+          results.push({
+            ...base,
+            status: 'changed-no-source',
+            note: current.contentUri ? 'predecessor version has no content' : 'version has no content URI',
+          });
+          continue;
+        }
+        try {
+          const [newText, oldText] = await Promise.all([
+            entry.client.getVersionSource(current.contentUri, { signal: exec.signal }),
+            entry.client.getVersionSource(previous.contentUri, { signal: exec.signal }),
+          ]);
+          const ops = diffLines(oldText, newText);
+          const added = ops.filter((op) => op.kind === '+').length;
+          const removed = ops.filter((op) => op.kind === '-').length;
+          const diff = unifiedDiff(oldText, newText, context);
+          diffed++;
+          results.push({
+            ...base,
+            status: 'diffed',
+            added,
+            removed,
+            diff: diff || undefined,
+            note: diff ? undefined : 'no textual change between the two versions (metadata-only change)',
+          });
+        } catch (error) {
+          results.push({
+            ...base,
+            status: 'error',
+            note: `content fetch failed: ${error instanceof Error ? error.message : String(error)}`,
+          });
+        }
+      }
+
+      if (items.length === 0) {
+        notes.push('the request carries no matching objects (or is empty)');
+      }
+      return {
+        number: requestNumber,
+        objectCount: seen.size,
+        diffed,
+        results,
+        note: notes.length ? notes.join('; ') : undefined,
+      };
+    },
+  });
+
+  return [objectVersions, transports, transportDiff];
 }

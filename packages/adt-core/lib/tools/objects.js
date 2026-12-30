@@ -27,6 +27,7 @@ export function objectTools(deps) {
     const { registry, ledger } = deps;
     const createObject = defineTool({
         name: 'adt_create_object',
+        access: 'write',
         description: 'Create a new ABAP development object: class (CLAS), interface (INTF), program (PROG), CDS view (DDLS), ' +
             'table (TABL), structure (STRU), domain (DOMA), data element (DTEL), table type (TTYP), message class ' +
             '(MSAG), function group (FUNC) or package (DEVC). Use package "$TMP" for local objects without transports. ' +
@@ -322,6 +323,7 @@ export function objectTools(deps) {
     });
     const deleteObject = defineTool({
         name: 'adt_delete_object',
+        access: 'write',
         description: 'Delete an ABAP development object (modern deletion service, legacy `_action` fallback). Irreversible — ' +
             'prefer deactivation or transport-based removal when unsure. Subject to the permission policy.',
         parameters: {

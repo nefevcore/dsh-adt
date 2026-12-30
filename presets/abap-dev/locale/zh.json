@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "ABAP 开发",
+    "description": "完整编码代理 + adt_* ABAP 工具集，通过 ADT 对真实 SAP 系统进行搜索、读取、编辑、激活、测试、ATC、传输与调试。"
+  }
+}

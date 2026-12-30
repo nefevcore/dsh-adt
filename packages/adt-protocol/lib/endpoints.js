@@ -107,6 +107,59 @@ export const ENDPOINTS = {
     atcRuns: (query) => `${ADT_BASE}/atc/runs${toQuery(query)}`,
     /** ATC results. */
     atcResults: (query) => `${ADT_BASE}/atc/results${toQuery(query)}`,
+    /**
+     * ATC worklist of one run — the finding form that carries quickfixInfo /
+     * checksum attributes (the exemption markerId source; the checkstyle
+     * results form does not carry them).
+     */
+    atcWorklist: (runId, query) => `${ADT_BASE}/atc/worklists/${encodeURIComponent(runId)}${toQuery(query)}`,
+    /** ATC exemption application form (GET prefill / POST submit; `markerId` = finding quickfixInfo). */
+    atcExemptionsApply: (markerId, query) => `${ADT_BASE}/atc/exemptions/apply${toQuery({ markerId, ...query })}`,
+    /** ATC customizing (properties + exemption reasons). */
+    atcCustomizing: (query) => `${ADT_BASE}/atc/customizing${toQuery(query)}`,
+    /** System users (Atom feed) — exemption approver candidates. */
+    systemUsers: (query) => `${ADT_BASE}/system/users${toQuery(query)}`,
+    /**
+     * Quickfix evaluation: POST with the current source as body, `uri` query
+     * points at the object source incl. `#start=line,column`.
+     */
+    quickfixEvaluation: (query) => `${ADT_BASE}/quickfixes/evaluation${toQuery(query)}`,
+    /**
+     * Repository type structure — the authoritative creatable-object-type
+     * catalog (POST with an EMPTY body returns SEU_ADT_OBJECT_TYPE_DESCRIPTOR
+     * rows incl. URI templates and per-type capabilities).
+     */
+    typeStructure: (query) => `${ADT_BASE}/repository/typestructure${toQuery(query)}`,
+    /**
+     * Per-type creation-validation endpoints (query params: objname /
+     * description / objtype / packagename; FUGR children add fugrname).
+     * "validate-only" is a separate endpoint per type — the create POST itself
+     * has no dry-run parameter.
+     */
+    validationByType: {
+        CLAS: (query) => `${ADT_BASE}/oo/validation/objectname${toQuery(query)}`,
+        INTF: (query) => `${ADT_BASE}/oo/validation/objectname${toQuery(query)}`,
+        PROG: (query) => `${ADT_BASE}/programs/validation${toQuery(query)}`,
+        INCL: (query) => `${ADT_BASE}/programs/includes/validation${toQuery(query)}`,
+        FUNC: (query) => `${ADT_BASE}/functions/groups/validation${toQuery(query)}`,
+        FF: (query) => `${ADT_BASE}/functions/validation${toQuery(query)}`,
+        TABL: (query) => `${ADT_BASE}/ddic/tables/validation${toQuery(query)}`,
+        STRU: (query) => `${ADT_BASE}/ddic/structures/validation${toQuery(query)}`,
+        DOMA: (query) => `${ADT_BASE}/ddic/domains/validation${toQuery(query)}`,
+        DTEL: (query) => `${ADT_BASE}/ddic/dataelements/validation${toQuery(query)}`,
+        TTYP: (query) => `${ADT_BASE}/ddic/tabletypes/validation${toQuery(query)}`,
+        VIEW: (query) => `${ADT_BASE}/ddic/views/validation${toQuery(query)}`,
+        ENQU: (query) => `${ADT_BASE}/ddic/lockobjects/validation${toQuery(query)}`,
+        SHLP: (query) => `${ADT_BASE}/ddic/searchhelps/validation${toQuery(query)}`,
+        TYPE: (query) => `${ADT_BASE}/ddic/typegroups/validation${toQuery(query)}`,
+        DDLS: (query) => `${ADT_BASE}/ddic/ddl/validation${toQuery(query)}`,
+        DCLS: (query) => `${ADT_BASE}/acm/dcl/validation${toQuery(query)}`,
+        DDLX: (query) => `${ADT_BASE}/ddic/ddlx/validation${toQuery(query)}`,
+        BDEF: (query) => `${ADT_BASE}/bo/validation/behaviordefinition${toQuery(query)}`,
+        SRVD: (query) => `${ADT_BASE}/ddic/srvd/validation${toQuery(query)}`,
+        MSAG: (query) => `${ADT_BASE}/messageclass/validation${toQuery(query)}`,
+        DEVC: (query) => `${ADT_BASE}/packages/validation${toQuery(query)}`,
+    },
     /** CTO transport requests of the current user / system. */
     transportRequests: (query) => `${ADT_BASE}/cts/transportrequests${toQuery(query)}`,
     /** Type-specific object creation endpoints (POST + `package` query param). */
@@ -167,6 +220,14 @@ export const ENDPOINTS = {
     runtimeDumps: (query) => `${ADT_BASE}/runtime/dumps${toQuery(query)}`,
     /** One runtime dump by id; `view` selects default/summary/formatted. */
     runtimeDump: (dumpId, view) => `${ADT_BASE}/runtime/dump/${encodeURIComponent(dumpId)}${view === 'summary' ? '/summary' : view === 'formatted' ? '/formatted' : ''}`,
+    /**
+     * Gateway error log feed (Atom, `/sap/bc/adt/gw/errorlog`). Same $-style
+     * filter/paging dialect as the runtime dumps; the user filter attribute is
+     * `username` (NOT `user` as in the dumps feed).
+     */
+    gatewayErrorLog: (query) => `${ADT_BASE}/gw/errorlog${toQuery(query)}`,
+    /** One gateway error log entry (`errorlog:errorEntry` XML detail). */
+    gatewayErrorLogEntry: (errorType, errorId) => `${ADT_BASE}/gw/errorlog/${encodeURIComponent(errorType)}/${encodeURIComponent(errorId)}`,
     /** Execute an ABAP executable program (console output as text/plain). */
     programRun: (programName) => `${ADT_BASE}/programs/programrun/${encodeURIComponent(programName)}`,
     /** Execute an `if_oo_adt_classrun` class (console output as text/plain). */

@@ -2,10 +2,10 @@
 
 [![npm](https://img.shields.io/npm/v/@nefevcore/abap-adt-dsh-plugin?label=%40nefevcore%2Fabap-adt-dsh-plugin)](https://www.npmjs.com/package/@nefevcore/abap-adt-dsh-plugin)
 [![license](https://img.shields.io/badge/license-MIT-green)](#许可证)
-[![tests](https://img.shields.io/badge/tests-362-brightgreen)](#测试)
+[![tests](https://img.shields.io/badge/tests-461-brightgreen)](#测试)
 [![dsh plugin](https://img.shields.io/badge/dsh--plugin-listed-blue)](https://github.com/topics/dsh-plugin)
 
-> **English** — Agent-native SAP ABAP access for [DeepSeek Harness (DSH)](https://github.com/deepseek-ai/deepseek-harness): a Cordis plugin that speaks the SAP ADT REST protocol directly (`/sap/bc/adt`; no SAP libraries, no IDE) and registers **32 `adt_*` tools** covering the full loop *search → read → edit → activate → unit test → ATC → transport → execute → debug → error analysis*, plus agent-scale capabilities (protocol-level `$batch`, whole-package release gates, DDIC structured editors, one-step table creation from field lists, conflict-checked local snapshots, local export, offline abaplint, method-level read/edit, dependency-contract context prologues, a read-only capability sweep, transport co-change analysis) and conversational destination management (create connections from the local SAP GUI list by just chatting). Governance is two-sided: write-side per-destination policy knobs with dev/qa/prd environment profiles, read-side sensitive-table blocklists for data preview. Releasing a transport is deliberately a human decision and not exposed as a tool. Ships with a zero-config mock server, so you can try everything without an SAP system. Agent-facing usage guide with the critical limitations first: [docs/agent-guide.md](docs/agent-guide.md).
+> **English** — Agent-native SAP ABAP access for [DeepSeek Harness (DSH)](https://github.com/deepseek-ai/deepseek-harness): a Cordis plugin that speaks the SAP ADT REST protocol directly (`/sap/bc/adt`; no SAP libraries, no IDE) and registers **37 `adt_*` tools** covering the full loop *search → read → edit → activate → unit test → ATC → transport → execute → debug → error analysis*, plus agent-scale capabilities (protocol-level `$batch`, whole-package release gates, DDIC structured editors, one-step table creation from field lists, conflict-checked local snapshots, local export, offline abaplint, method-level read/edit, dependency-contract context prologues, a read-only capability sweep, transport co-change analysis) and — absorbing the official SAP ADT MCP toolset's highlights — **quickfix evaluate/apply** (`adt_quickfix`), the **ATC exemption workflow** (`adt_atc_exemption`), the **creatable-type catalog + server-side creation validation** (`adt_object_types`), the **SAP Gateway error log** (`adt_gateway_errors`, the OData counterpart of ST22 dumps) and **transport-content unified diffs** (`adt_transport_diff`, the review material for the human release decision); every tool carries an explicit READ-ONLY / MUTATING governance annotation in its description. Conversational destination management (create connections from the local SAP GUI list by just chatting). Governance is two-sided: write-side per-destination policy knobs with dev/qa/prd environment profiles, read-side sensitive-table blocklists for data preview. Releasing a transport is deliberately a human decision and not exposed as a tool. Ships with a zero-config mock server, so you can try everything without an SAP system. Agent-facing usage guide with the critical limitations first: [docs/agent-guide.md](docs/agent-guide.md).
 
 在 [DeepSeek Harness (DSH)](https://github.com/deepseek-ai/deepseek-harness) 上直接访问 SAP ABAP 系统的插件与协议客户端。
 
@@ -15,9 +15,9 @@
 
 ## 安装与更新
 
-安装和更新通过 **DSH 插件管理器**（Web UI 的 Plugins 面板或 `plugin_manager` 工具；要求 pnpm 在 PATH——`corepack enable` 或 `npm i -g pnpm`）。**0.12.1 起要求 DSH ≥ 0.2.0-rc.2**（声明式预设 + volatile 配置模型，见下方「从 0.1.0 升级」；旧版 DSH 请继续用 0.12.0）。四个包均已发布到 npm（`@nefevcore/abap-adt-protocol` 协议客户端、`@nefevcore/abap-adt-mock` 内置 mock、`@nefevcore/abap-adt-core` 纯内核、`@nefevcore/abap-adt-dsh-plugin` DSH 宿主适配）。
+安装和更新通过 **DSH 插件管理器**（Web UI 的 Plugins 面板或 `plugin_manager` 工具：`install_bundle` / `list_bundles` / `list_plugins` / `set_bundle` / `remove_bundle`；要求 pnpm 在 PATH——`corepack enable` 或 `npm i -g pnpm`）。**0.13.0 起要求 DSH ≥ 0.2.2-rc.1**（声明式预设 + volatile 配置模型 + 0.2.1 起的展示元数据/版本门禁 + 0.2.2 的 `standard` 预设基线；旧版 DSH 请继续用 0.12.2）。四个包均已发布到 npm（`@nefevcore/abap-adt-protocol` 协议客户端、`@nefevcore/abap-adt-mock` 内置 mock、`@nefevcore/abap-adt-core` 纯内核、`@nefevcore/abap-adt-dsh-plugin` DSH 宿主适配）。
 
-ABAP 开发模式的入口是仓库自带的**预设 bundle** [`presets/abap-dev/`](presets/abap-dev/)：一条 `@deepseek-ai/dsh-agent-preset` 声明行（`preset-abap-adt`），基于 shipped `standard` 预设（完整编码代理、不含插件开发工具集），把 persona 替换为 ABAP 专属人设（常用工具使用指引、开发流程指引，以及传输请求纪律：修改前必须向用户索取请求号并显式传 `transport`，绝不省略让后端自行建任务；释放传输保持人工决策），并在末尾追加 `abap-adt` 插件行。
+ABAP 开发模式的入口是仓库自带的**预设 bundle** [`presets/abap-dev/`](presets/abap-dev/)：一条 `@deepseek-ai/dsh-agent-preset` 声明行（`preset-abap-adt`），基于 DSH 0.2.2-rc.1 的 shipped `standard` 预设（完整编码代理、不含插件开发工具集，含 `time-context` 与 `tool-schedule`），把 persona 替换为 ABAP 专属人设（常用工具使用指引、开发流程指引，以及传输请求纪律：修改前必须向用户索取请求号并显式传 `transport`，绝不省略让后端自行建任务；释放传输保持人工决策），并在末尾追加 `abap-adt` 插件行。
 
 在本仓库（或其检出）中安装：
 
@@ -36,17 +36,39 @@ pnpm install && pnpm build        # 构建 packages/*/lib —— 预设行以绝
 plugin_manager { action: "install_bundle", target: "<仓库>/presets/abap-dev" }
 ```
 
-安装结果以返回的 `application: "applied"` 为准；**重启 DSH** 后新建会话，在预设 chip 选「ABAP Development」即可。从 npm 使用：让接收方在 cordis（创造模式）会话里粘贴 [`presets/abap-dev/INSTALL-PROMPT.md`](presets/abap-dev/INSTALL-PROMPT.md)，Agent 自动从 npm 完成安装与预设配置（需 ≥0.12.2 的 tarball——0.12.1 的 tarball 不含 `preset/` 文件）。
+安装结果以返回的 `application` 为准：`applied` 表示已生效；`restart-required`（替换已加载的包代码/触及宿主模块）需要**完全退出 DSH 后重启**，再新建会话，在预设 chip 选「ABAP Development」即可。`incompatible-version` 表示运行中的 DSH 不满足 `engines.dsh: ^0.2.2-rc.1`——升级 DSH，不要申请版本豁免（豁免需明确接受崩溃/数据丢失风险）。从 npm 使用：让接收方在 cordis（创造模式）会话里粘贴 [`presets/abap-dev/INSTALL-PROMPT.md`](presets/abap-dev/INSTALL-PROMPT.md)，Agent 自动从 npm 完成安装与预设配置（需 ≥0.13.0 的 tarball——`preset/` 目录已含 `package.json`、patch、locale 与 icon）。
 
 > ⏳ **发版后 24h 内更新被拦？** pnpm 11 默认开启供应链保护（`minimumReleaseAge: 1440`——新发布的包 24 小时内不被解析）。紧跟发版执行更新时：默认 **loose 模式**会把新版本自动追加进 profile 的 `~/.dsh/profiles/web/pnpm-workspace.yaml` 的 `minimumReleaseAgeExclude` 并放行（一条 info 提示列出所加条目，属预期行为）；若你的环境**显式设置过** `minimumReleaseAge`（此时 strict 模式默认生效），会直接报 `ERR_PNPM_NO_MATURE_MATCHING_VERSION`——三个选择：等发布满 24h；或在该 yaml 手动加上四包的 `@<版本>` 豁免后重跑；或在终端交互式运行按提示确认。
 
 **默认不加载，按会话启用（by design）**：插件包自身不声明 `dsh.bundle`，插件行只存在于预设的 plugins 列表中——`adt_*` 工具**只出现在用「ABAP Development」预设创建的会话**，其他会话完全不受影响。
 
+### ABAP 工作台（Web UI，VSCode 式虚拟工作区）
+
+[`packages/dsh-abap-workbench/`](packages/dsh-abap-workbench/) 是同一仓库里的**可选** profile 级 bundle，把 ABAP 会话变成一个 VSCode 式虚拟工作区：
+
+- **入口**：右侧边栏的空「开始」页会列出 **ABAP 工作台** 卡片（和工作区 / 浏览器 / 终端卡片一起）；点开后是右侧边栏里的「ABAP 工作台」tab，与 Files/Browser/Terminal 同级。会话标题栏**不再有**工作台按钮。原生 tab 自带关闭、拖宽、分屏与全屏，关闭即退出，不再有全屏覆盖层。
+- **预览系统代码**：资源管理器是 **`packages/` 懒加载树**（包 → 类型文件夹 `program`/`class`/`CDS`/`table`… → 对象，点击打开源码）；`$TMP` 始终预置，后端支持时自动发现包，也支持输入包名手动添加；包/对象可加星标进入顶部 **favourites**（按目的地存 localStorage），另有扁平搜索。ADT 单次结果有上限：树请求 2000 条并显示截断提示，顶部 **对象类型过滤器** 可按类型逐个加载大包。**「阅读」列表展示本会话中代理用 `adt_object_read` 读过的每个对象**（类型/目的地/描述/行数/时间），对象源码以只读编辑器打开，带行号与 ABAP 关键字/字符串/注释高亮。
+- **adt 工具编辑产生的 diff**：会话中每次 `adt_object_write` / `adt_object_edit` / `adt_object_delete` 都由适配层在操作前后各读一次源码，记录 before/after 与 unified diff；工作台的「变更」列表按对象列出 `+/-` 统计，点开即 unified 或并排 diff。源码 tab 还可一键 `Active ↔ Saved` 对比（已激活版本 vs 当前保存版本）。
+- **同一套治理链路**：工作台自身不含 ADT 协议代码。`abap-adt` 预设插件挂载时把当前会话的 `AdtRegistry` 作为 provider 附着，因此读取/搜索/版本对比都走相同的 destinations、权限策略、OCC 快照与凭证解析。
+- **类 VSCode 布局**：工作台 tab 内部始终是「活动栏 + 工作台自己的侧边栏 + 编辑器」三栏；没有再藏到右上角按钮或抽屉里。侧边栏宽度 160–240px 自适应，可从侧边栏头部或活动栏底部一键收起，窄时不挤压编辑器。打开期间每 4s 轮询宿主，新 diff/阅读自动出现。
+
+安装（profile 级；与预设 bundle 相互独立）：
+
+```
+plugin_manager { action: "install_bundle", target: "<仓库>/packages/dsh-abap-workbench" }
+```
+
+安装后**重启 DSH 一次**（让已加载的 `abap-adt` 预设插件接上 capture bridge），刷新页面；右侧边栏的「开始」页即可看到「ABAP 工作台」卡片，点击打开工作台 tab。为什么不做成预设行：DSH 的 client module 表只扫描根 Loader entry，预设行里的插件不会产出浏览器模块；因此 UI 必须作为 profile bundle 安装，而它通过会话 provider 附着关系在非 ABAP 会话显示空状态。
+
+限制：仅对「源码表示」的对象记录 diff（CLAS/INTF/PROG/INCL/DDLS/DDLX/DCLS/BDEF/SRVD/FUGR）；`adt_batch` 内部的 write 分片不捕获；捕获是 best-effort，失败不影响工具结果；工作台只读，编辑仍由 `adt_*` 工具完成。
+
+路线图与差距分析：当前实现、ABAP IDE 能力矩阵、统一写路径/编辑器选型/分阶段规划见 [`docs/abap-workbench-ide-plan.md`](docs/abap-workbench-ide-plan.md)。
+
 ### 架构：纯内核 + 宿主适配（多宿主共用一份引擎）
 
 0.7.0 起仓库分为**纯内核**与**宿主适配**两层：
 
-- **`@nefevcore/abap-adt-core`（纯内核）**——全部 32 个 `adt_*` 工具、目的地注册表、双向治理策略、OCC 快照、锁账本、调试器会话、配置分层。零 DSH 依赖，主入口 `assembleAdtTools(deps, host)` 聚合工具目录（参数已是标准 JSON Schema），并导出 `AdtRegistry` / `LockLedger` / `DebuggerManager` / `composeLayers` / `deepCompact` 等全部引擎件。宿主适配三个结构化缝（定义在内核 `src/tooldef.ts`）：
+- **`@nefevcore/abap-adt-core`（纯内核）**——全部 37 个 `adt_*` 工具、目的地注册表、双向治理策略、OCC 快照、锁账本、调试器会话、配置分层。零 DSH 依赖，主入口 `assembleAdtTools(deps, host)` 聚合工具目录（参数已是标准 JSON Schema），并导出 `AdtRegistry` / `LockLedger` / `DebuggerManager` / `composeLayers` / `deepCompact` 等全部引擎件。宿主适配三个结构化缝（定义在内核 `src/tooldef.ts`）：
 
   - `ToolHost.get('fs')` → `AdtFileSystem`（快照/导出/本地检查的文件面；DSH 的 dsh-fs 服务结构兼容，其他宿主给小适配器）
   - `ToolHost.get('credentials')` → 密码引用解析缝（`ADT_<NAME>_PASSWORD` 词汇）
@@ -55,15 +77,41 @@ plugin_manager { action: "install_bundle", target: "<仓库>/presets/abap-dev" }
 
 - **`@nefevcore/abap-adt-dsh-plugin`（DSH 宿主适配）**——`abap-adt` volatile entry config（DSH ≥ 0.2.0：行 config 为活引用，Settings 表单热更）+ DSH 工具注册边界（lossless-JSON 消毒）；内核 API 全量 re-export，存量消费者无感。
 
-- **AgentChat 内置行 `ac-sap-adt`**（[AgentChat 仓库](https://github.com/nefevcore/AgentChat) `src/ac-sap-adt/`）——第二宿主适配：32 工具带 `sap-adt` 能力标签门禁（Agent tags 显式授予才可见）；fs 缝 = 数据根子树内的 node:fs 适配器，credentials 缝 = 加密凭据存储；依赖 `@nefevcore/abap-adt-core`（semver），demo 目的地同样开箱即用。
+- **`@nefevcore/abap-adt-workbench`（可选 Web UI）**——profile 级 bundle：右侧边栏的「ABAP 工作台」tab（原生关闭/拖宽/分屏/全屏；活动栏 + 可收起的工作台侧边栏 + 编辑器），宿主侧提供 `abapWorkbench` 服务与鉴权的 `POST /api/abap-workbench`；预设插件挂载时把 live `AdtRegistry` 作为 provider 附着，并在 `adt_object_read`/`write`/`edit`/`delete` 前后捕获源码生成 diff。工作台自身不含 ADT 协议代码，安装/使用见上文「ABAP 工作台」。
+
+- **AgentChat 内置行 `ac-sap-adt`**（[AgentChat 仓库](https://github.com/nefevcore/AgentChat) `src/ac-sap-adt/`）——第二宿主适配：37 工具带 `sap-adt` 能力标签门禁（Agent tags 显式授予才可见）；fs 缝 = 数据根子树内的 node:fs 适配器，credentials 缝 = 加密凭据存储；依赖 `@nefevcore/abap-adt-core`（semver），demo 目的地同样开箱即用。
 
   （0.6.0 曾以 dsh-plugin 包的 `./agent` 子路径过渡；0.7.0 起独立成包。）
 
-预设 bundle [`presets/abap-dev/`](presets/abap-dev/)：一条 `preset-abap-adt` 声明行（DSH ≥ 0.2.0 声明式预设），基于 shipped `standard` 预设（完整编码代理、不含插件开发工具集），剔除其 `skill-filesystem` 行（ABAP 会话用不上的插件开发机械，沿承审计 D2 的结论），**将 persona 替换为 ABAP 专属人设**（常用工具使用指引、开发流程指引，以及传输请求纪律：修改前必须向用户索取请求号并显式传 `transport`，绝不省略让后端自行建任务；释放传输保持人工决策），并在末尾追加 `abap-adt` 插件行。重启 DSH 后新建会话，在预设 chip 选「ABAP Development」即可。
+预设 bundle [`presets/abap-dev/`](presets/abap-dev/)：一条 `preset-abap-adt` 声明行（DSH ≥ 0.2.2 声明式预设），基于 shipped `standard` 预设（完整编码代理、不含插件开发工具集），剔除其 `skill-filesystem` 行（ABAP 会话用不上的插件开发机械，沿承审计 D2 的结论），**将 persona 替换为 ABAP 专属人设**（常用工具使用指引、开发流程指引，以及传输请求纪律：修改前必须向用户索取请求号并显式传 `transport`，绝不省略让后端自行建任务；释放传输保持人工决策），并在末尾追加 `abap-adt` 插件行。非 ABAP 行与 0.2.2-rc.1 的 `standard` 对齐（`time-context`、`tool-schedule`、默认关闭的 `tool-plugin-market`；`tool-fs` 固定 `applyPatch: false`；`list_agents` 已并入 `tool-subagent-control`，独立的 `list-agents` 子路径行删除；`tool-subagent` 用 `modelSelection` + `modelDiscovery`；`tool-plugin-manager` 按 profile 上下文禁用；codex/claude-code/ralph 行已随 shipped 组合移除）。bundle 与插件包都带 0.2.1 的展示元数据（`locale/en.json`、`locale/zh.json`、`icon.svg` 及对应导出），Plugins 页显示真实标题/描述/图标。重启 DSH 后新建会话，在预设 chip 选「ABAP Development」即可。
 
-DSH 的 profile 由 pnpm 管理（`~/.dsh/profiles/web/` 下有 `pnpm-workspace.yaml`），**不要用 npm 装进 profile**（会生成 package-lock 并破坏 pnpm 布局）。**装/更新插件、新建预设后重启 DSH**；之后的配置变更免重启热生效——连接真实系统的 `destinations` 推荐放**工作区配置** `<工作区>/.dsh-abap-adt/destinations.yaml`（对话式创建见下），全局兜底/权限开关配置在 `abap-adt` 条目的 volatile 配置（DSH Settings 的 Plugins 页表单，或预设行 `config:`，见下方「配置分层」）。
+DSH 的 profile 由 pnpm 管理（`~/.dsh/profiles/web/` 下有 `pnpm-workspace.yaml`），**不要用 npm 装进 profile**（会生成 package-lock 并破坏 pnpm 布局）。安装**新** bundle 可经 HMR 生效；**替换已加载的插件 JS 代码必须重启 DSH**（模块代际缓存）。之后的配置变更免重启热生效——连接真实系统的 `destinations` 推荐放**工作区配置** `<工作区>/.dsh-abap-adt/destinations.yaml`（对话式创建见下），全局兜底/权限开关配置在 `abap-adt` 条目的 volatile 配置（DSH Settings 的 Plugins 页表单，或预设行 `config:`，见下方「配置分层」）。
 
 ### 从 0.1.0 升级
+
+#### 0.14.0（吸纳 SAP 官方 ADT MCP 工具面的优点）
+
+对照 SAP 官方 ADT MCP Server 文档（help.sap.com `abap-ai` → MCP Tools）补齐 5 个工具 + 1 项治理标注，全部 405 项测试全绿，关键链路已在 deloitte-kic（S4C，真实网关）实测：
+
+- **`adt_quickfix`** — ADT quickfix 服务两步合一：evaluate（对象 + 行/列 → 后端提案列表）/ apply（提案 → 替换增量 + 已打补丁源码）。quickfix 服务本身绝不落库——持久化仍走 `adt_object_edit` / `adt_object_write` 的策略/锁链路。真机证据：ZCL_0001_FLIGHT 在 (1,1) 评估出 4 个提案、应用返回 2 个 delta。
+- **`adt_atc_exemption`** — ATC 豁免治理流（豁免是"申请 + 人工审批"）：`findings`（worklist 形态的 markerId/checksum）→ `proposal` / `approvers`（551 个候选）/ `reasons` → `submit`（需 `confirm:true` + justification）。审批本身保持人工决策。
+- **`adt_object_types`** — 创建侧发现：`POST /repository/typestructure` 的权威可创建类型目录（真机 559 个类型，含 name 长度/URI 模板/capabilities）+ 每类型 `*/validation` 创建前校验（真机证据：objtype 需完整 ADT 形式 `PROG/P`、packagename 必填、重名以 HTTP 400 异常回传并转为校验失败结果）。
+- **`adt_gateway_errors`** — SAP Gateway 错误日志（`/gw/errorlog` Atom feed + `errorEntry` 详情：服务信息、异常、错误行源码摘录、调用栈）——`adt_dumps`（ST22）的 OData 对应物。
+- **`adt_transport_diff`** — 传输请求内容 unified diff（版本 feed 客户端合成，无服务端端点；官方 MCP 同样是合成）：organizer 清单（真机 item 不带 URI，按类型 URI 模板自行解析；RELE 伪条目去重）→ 每对象取"本请求版本 vs 前一版本"内容本地 diff。释放仍非工具。
+- **治理标注** — 每个注册工具的描述尾部带 `[READ-ONLY …]` / `[MUTATING — policy-checked …]` 后缀（`defineTool` 新增 `access` 元数据自动注入，32/37 工具标注；batch/crud/测试执行类按参数而定不标）。
+- 版本 feed 解析容错：`getVersions` 在 `…/source/main/versions` 404 时回退对象根 `…/versions`（DDLS/DCLS 家族，arc-mcp 设计文档证据）。
+- 工具数 32 → **37**；测试 370 → **405**（新增 `sap_mcp_absorb.test.ts` 12 项 + 目录 pin 更新）。
+
+#### 0.13.0（适配 DSH 0.2.1/0.2.2：标准预设基线、展示元数据、版本门禁）
+
+DSH 0.2.1 的插件契约与 0.2.0 同形（`apply` / `inject` / `Config`、volatile 配置、`loader/volatile-update`、`ctx.tools.register` 均不变），但分发包与 UI 约定收紧；0.2.2 再次改动了 shipped `standard` 的组成。0.13.0 对齐当前 DSH：
+
+- **预设基线更新**：`presets/abap-dev` 的非 ABAP 行重新对齐 shipped `standard`——0.2.1 带来 `time-context`（当前时间上下文）与 `tool-schedule`（`schedule_*` 工具）、默认关闭的 `tool-plugin-market`，`tool-subagent` 去掉 `backgroundMode`，codex / claude-code / ralph 行随 shipped 组合下线；0.2.2-rc.1 又把 `tool-fs` 固定为 `applyPatch: false`、把 `list_agents` 并入 `tool-subagent-control`（独立 `list-agents` 子路径行删除）、把 `tool-subagent` 的 `modelSelectionSettings` 换成 `modelSelection` + `modelDiscovery`、把 `tool-plugin-manager` 改为按 profile 上下文禁用（`!ctx.get('profileContext')`）、并微调 plan-mode 文案。**persona 移除 `{{cwd}}`**——0.2.1 只为 `provider` / `model` 注册提示词变量，未知变量会在首轮组装 `deployment:persona-prefix` 时抛 `unknown prompt variable`。
+- **展示元数据与图标**：bundle 与插件包新增 `locale/en.json`、`locale/zh.json`（`meta.title` / `meta.description`）与 `icon.svg`，并导出 `./package.json`、`./locale/*.json`、`./icon`；Plugins 面板与 Settings 无需激活插件即可显示真实标题、描述与图标。
+- **版本门禁**：bundle 与插件包声明 `engines.dsh: ^0.2.2-rc.1`；DSH 的兼容性预检在安装/激活阶段以 `incompatible-version` 拒绝不匹配版本（`plugin_manager set_version_exemption` 属显式风险接受，不推荐）。
+- **依赖对齐**：cordis `^4.0.5`、cosmokit `^1.8.6`、schemastery `^3.18.5`、dsh-tools `^0.2.1-rc.2`。
+- **分发**：`prepack` 现在把完整 `preset/`（`package.json` + patch + locale + icon）同步进插件 tarball；INSTALL-PROMPT 改用 `list_bundles` / `list_plugins` 验证，并区分 `applied` / `restart-required` / `incompatible-version`；`plugin_manager` 在 0.2.1 需要 danger-full-access 或逐次审批。
+- **测试**：新增 `preset.test.ts` 锁定预设组合、展示元数据、提示词变量与版本声明；全量 405 项全绿。
 
 #### 0.12.2（npm 分发补丁）
 
@@ -81,7 +129,7 @@ DSH 0.2.0 同时废弃了 0.12.0 及更早版本依赖的两个机制：目录�
 - **迁移**：DSH ≥ 0.2.0-rc.2 上安装 `presets/abap-dev` bundle 并重启；工作区 `.dsh-abap-adt/destinations.yaml` 与 `~/.dsh/.credentials.yaml` 原样保留；曾在 `settings.yaml` `abap-adt:` 段的全局配置迁入预设行 `config:` 或团队 `configFile`；删除失效的 `~/.dsh/.agent-presets/abap-adt/` 目录。
 - 测试 362 项全绿（CLI 测试随机制移除，新增 volatile 接线正/负用例）。
 
-> 📋 v0.1 → v0.2 的完整契约变化分析（预设/配置/分发/事件/版本陷阱与迁移清单）见 [`docs/dsh-0.2-plugin-contract-changes.md`](docs/dsh-0.2-plugin-contract-changes.md)。
+> 📋 v0.1 → v0.2 的完整契约变化分析（预设/配置/分发/事件/版本陷阱与迁移清单）见 [`docs/dsh-0.2-plugin-contract-changes.md`](docs/dsh-0.2-plugin-contract-changes.md)；0.2.0 → 0.2.1 的变化（展示元数据/图标、`engines.dsh` 门禁、插件管理器动作与重启边界、标准预设漂移）见同一文档末尾的「0.2.1 增补」。
 
 #### 0.8.0（适配 DSH 0.1.2 破坏性更新：settings 接缝迁移）
 
@@ -157,7 +205,8 @@ dsh plugin --profile web exec abap-adt-preset --force
 
 ## 核心能力
 
-- **代理原生工具**：32 个 `adt_*` 工具，AI 自主编排多步开发流程
+- **代理原生工具**：37 个 `adt_*` 工具，AI 自主编排多步开发流程
+- **RFC bridge 目的地（SAProuter-only 系统）**：目的地 `bridge` 块把 ADT 流量经 `SADT_REST_RFC_ENDPOINT` 走 RFC（open-rfc 纯 JS 进程内桥，无 Python / 无 NW RFC SDK）；激活与调试器在该传输上以 `[TRANSPORT]` 硬失败（结构性无会话），读/搜索/存草稿/检查可用——见 `docs/rfc-bridge-destination-plan.md`
 - **双向治理**：写侧 per-destination 策略（11 开关 + dev/qa/prd profile——prd 硬拒执行/批量写/调试器）；读侧敏感表黑名单（三档目录，deny 零请求拒绝，豁免审计留痕）
 - **ABAP 调试器（零安装）**：`adt_debug` 单工具九动作走标准 ADT REST——断点/监听/单步/栈/变量（写值双重 opt-in）
 - **TABL 一步建表**：fields 字段清单 → DDIC 2.0 DDL → 创建+激活一条龙（自动 MANDT）
@@ -296,7 +345,7 @@ destinations:
 
 ## 测试
 
-共 **362 项**（`pnpm test`，CI 发布前强制跑全量）：协议解析（XML/传输）、客户端 ↔ mock 端到端、权限策略（含读侧黑名单与环境分级 profile）、$batch/执行器/结构化编辑器/转储分析/版本比对/块编辑（含 2063 行真实生产语料回归）/快照冲突控制、abaplint 本地检查、版本 diff、发布门禁、配置分层、**密码分层解析**（明文 > DSH 凭证服务 > 进程环境变量）、**工作区配置层**（叠加合并/默认目的地/权限键/客户端复用/原子写）、**SAP GUI 连接发现**（SAPUILandscape.xml 解析：直连/引用/负载均衡/Include/经典 ini 回退/多词搜索）与 **adt_create_destination 工具流**（GUI 导入/手工创建/覆盖保护/密码入凭证文件或明文回退）、**真实后端 quirk 回归**（`quirks.test.ts`：传输状态码翻译与 400 回退、ATC 过滤回退与 P1–P4 推导、include 位置映射、release 多键回退、**CSRF 预热顺序锁定**——源自 impc-dev/D01 实战反馈）、**方法级读写 + 依赖契约序言 + 能力巡检**（`agent_extras.test.ts`：方法块定位/依赖提取排序/契约抽取的纯函数测试，方法窗口编址、序言"失败依赖可见"纪律、方法手术走 OCC 流水线、`adt_selfcheck` 判定表与 **发布目录计数锁定**——目录数漂移时测试先于文档失败）、**读侧治理与环境分级**（`read_policy.test.ts`：standard 档 KNA1 零请求拒绝、off 档不拦、豁免审计 note、SQL FROM/JOIN 提取）、**调试器全链路**（`debugger.test.ts`：断点→listen 命中→栈→变量→单步→写值→detach 对 mock 走完整循环 + 三档策略门）、**TABL 一步建表 + 文本元素 + co-change**（DDL 生成纯函数、blueSource 流激活验证、三子源解析、共变排序与截断纪律）、**volatile 接线**（`reload.test.ts`：`loader/volatile-update` 提交后原地重建、销毁竞态 D4——排队中的重建不得复活已销毁的注册表）。
+共 **461 项**（`pnpm test`，push/PR 的 CI 与发布前都强制跑全量）：协议解析（XML/传输）、客户端 ↔ mock 端到端、权限策略（含读侧黑名单与环境分级 profile）、$batch/执行器/结构化编辑器/转储分析/版本比对/块编辑（含 2063 行真实生产语料回归）/快照冲突控制、abaplint 本地检查、版本 diff、发布门禁、配置分层、**密码分层解析**（明文 > DSH 凭证服务 > 进程环境变量）、**工作区配置层**（叠加合并/默认目的地/权限键/客户端复用/原子写）、**SAP GUI 连接发现**（SAPUILandscape.xml 解析：直连/引用/负载均衡/Include/经典 ini 回退/多词搜索）与 **adt_create_destination 工具流**（GUI 导入/手工创建/覆盖保护/密码入凭证文件或明文回退）、**真实后端 quirk 回归**（`quirks.test.ts`：传输状态码翻译与 400 回退、ATC 过滤回退与 P1–P4 推导、include 位置映射、release 多键回退、**CSRF 预热顺序锁定**——源自 impc-dev/D01 实战反馈）、**方法级读写 + 依赖契约序言 + 能力巡检**（`agent_extras.test.ts`：方法块定位/依赖提取排序/契约抽取的纯函数测试，方法窗口编址、序言"失败依赖可见"纪律、方法手术走 OCC 流水线、`adt_selfcheck` 判定表与 **发布目录计数锁定**——目录数漂移时测试先于文档失败）、**读侧治理与环境分级**（`read_policy.test.ts`：standard 档 KNA1 零请求拒绝、off 档不拦、豁免审计 note、SQL FROM/JOIN 提取）、**调试器全链路**（`debugger.test.ts`：断点→listen 命中→栈→变量→单步→写值→detach 对 mock 走完整循环 + 三档策略门）、**TABL 一步建表 + 文本元素 + co-change**（DDL 生成纯函数、blueSource 流激活验证、三子源解析、共变排序与截断纪律）、**volatile 接线**（`reload.test.ts`：`loader/volatile-update` 提交后原地重建、销毁竞态 D4——排队中的重建不得复活已销毁的注册表）、**DSH 0.2.1 打包契约**（`preset.test.ts`：预设组合对齐 standard、`engines.dsh` 门禁、locale/icon 展示元数据与导出/打包清单、提示词变量白名单——`{{cwd}}` 这类未注册变量会在首轮组装时报错）、**ABAP 工作台**（`dsh-abap-workbench/test/`：session ledger/route JSON/宿主服务与 `/api` 路由装配；`workbench_capture.test.ts`：空服务惰性、edit 前后源码捕获、late-provider 注入、创建/删除无幽灵空行 diff）、**被拒登录熔断与结果未知**（`retry.test.ts` / `client.test.ts`：连续 3 次未恢复的 401 后不再发送、`ping` 重新武装；非幂等请求的 504 / 连接中断 / 超时带 `outcome unknown` 上报且不重放）、**文档 ↔ 目录一致性**（`docs_catalog.test.ts`：tool-reference 逐工具条目、dev-workflow 全员入图、各在用文档的工具数等于注册目录）。
 
 ## 路线图（可扩展方向）
 

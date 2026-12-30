@@ -61,10 +61,13 @@ export declare function resolveObjects(client: AdtClient, inputs: Array<{
  * Best-effort package lookup for an existing object, used by the permission
  * policy before write/delete/activate. Order matters for security:
  *   1. an exact-name search hit carrying `packageName` (backend FACT) wins;
- *   2. the caller's `hint` is only a fallback for when the backend exposes
+ *   2. the object's own metadata (`<adtcore:packageRef>`) — still a backend
+ *      FACT, just from a different service, so it is used when the search
+ *      route is unavailable or silent;
+ *   3. the caller's `hint` is only a fallback for when the backend exposes
  *      nothing — never an override, or a policy-constrained agent could
  *      whitelist any object by claiming a friendly package (audit H1);
- *   3. `undefined` when neither is available — callers must fail closed
+ *   4. `undefined` when none is available — callers must fail closed
  *      (deny) in that case.
  * A FUZZY hit's package is deliberately not used: it describes a different
  * object and would misattribute the policy check.
