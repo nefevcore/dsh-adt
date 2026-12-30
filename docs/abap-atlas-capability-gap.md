@@ -58,6 +58,8 @@
 
 > 工作量是**在引擎仓内实现并含基本测试/验证的相对量级**，不是承诺排期；未计真机账号与后端差异造成的返工。
 
+> 2026-12-30 补：本表新增「Eclipse 插件证据」回填见 **§6**（来源：本机两处 SAP ADT 插件集的 279 个最新 bundle 常量抽取 + kic 只读实测，明细在 `docs/eclipse-adt-plugin-analysis.md` §8）。§3 行内不逐格改标记，以 §6 汇总为准。
+
 ---
 
 ## 1. 结论摘要（给 ③b 排期）
@@ -377,6 +379,111 @@
 | 5 | 7.50 vs 8.16 差异 | 本仓已有后端验证记录集中在 deloitte-kic / impc-dev（4.x/S4C）与 DELHI 等；7.50 的 DDIC/包/增强桥路径在 atlas 文档中大量依赖 bridge，我仓如不做桥，应在错误里按 discovery 如实报缺失 |
 | 6 | RAP 8.16 激活/清理 | F9 的 BDEF 激活 `Type <自身> is unknown` 与 F13 的 OData V4 publish `RAP_SERVICES_ADT 021` 是 atlas 文档记录的 8.16 实测陷阱，仍需本仓在自己目的地复核 |
 | 7 | 清理 gateway 行 | atlas 文档称 cleanup 走系统内 `/IWFND/MAINT_SERVICE` 或通用删除 `IWMO/IWSV/IWSG/IWOM/OA2S`；是否需要桥取决于后端是否暴露通用删除，需真机确认 |
+
+---
+
+## 6. Eclipse 插件证据回填（2026-12-30）
+
+> 来源：两处本机 SAP ADT 插件集（`~/.p2/pool/plugins` 1,867 个 `com.sap.adt.*.jar` + AmazonQ 插件目录 535 个）按 bundle 取最高版本 → **279 个 bundle**；抽取去重得 278 条 `/sap/bc/adt/...` 路径字面量、17 条 URI 模板、506 个 `application/vnd.sap.adt.*` 媒体类型、702 条 `sap.com/adt|wbobj` 关系 URI。完整端点总表与 kic 只读实测见 `docs/eclipse-adt-plugin-analysis.md` §8。
+> 标记：**插件有证据** = bundle 常量里有端点/模板/媒体/关系（插件里有证据，不代表后端一定实现）；**kic 已实测** = 2026-12-30 对 kic 做只读 GET 得到 200/405/406/400/404（结果见分析文档 §8.6）；**kic 未实测** = 仅插件证据。
+
+### 6.1 新坐实的差距项（57 条）
+
+| ID | 能力 | 端点 / 参数 / 媒体 + 来源 bundle/类 | 状态 |
+|---|---|---|---|
+| A3 | 会话状态/重置 | `/sap/bc/adt/core/http/sessions` + `core.http.session.v1/v2/v3+xml`（communication / IHttpSystemConnection） | 插件有证据；kic 406（需专用 Accept） |
+| A8 | 系统环境 | `/sap/bc/adt/system/users`（communication / LogContentFiltersForConnectivity） | 插件有证据；kic 406 |
+| A9 | 运行时与安全事实 | `/sap/bc/adt/core/http/reentranceticket`（destinations / SamlWithReentranceTicketAuthenticationHandler） | 插件有证据；kic 未实测 |
+| A26 | 删除 check/cascade | `/sap/bc/adt/deletion/check`、`/deletion/delete`（compatibility / DiscoveryContentHandler） | 插件有证据；kic 405（check，POST-only） |
+| A27 | 包元数据 | `/sap/bc/adt/pak/packages`、`/pak/packages/`、`/packages`（packages / PackageUriBuilder、plugin.xml） | 插件有证据；kic 未实测 |
+| A28 | 包约定与创建约束 | `/sap/bc/adt/packages/valuehelps/{transportlayers,softwarecomponents,applicationcomponents,translationrelevances,abaplanguageversions}`（compatibility） | 插件有证据；kic 200（transportlayers 1 项、softwarecomponents 98 项） |
+| A31 | 包树 | `/pak/packages/` + `/vit/wb/object_type/devck/object_name/`（PackageUriBuilder）；`/repository/nodestructure`（ris.search / RepositoryTreeService，候选） | 插件有证据；nodestructure kic 405 |
+| A32 | BOPF 业务对象 | `/sap/bc/adt/bopf/{businessobjects,extension/businessobjects,draftObject,nodeProperty,newAttributeBinding,actionExportingParameter}`（bopf.businessobject / plugin.xml；compatibility） | 插件有证据 |
+| B1 | 创建前名称校验 | `POST /sap/bc/adt/oo/validation/objectname`，参数 `objname,objtype,packagename,description,superClass,behaviorDefinition,template`（oo / AbapClifCheckService）；`/messageclass/validation{?objname,description}` | 插件有证据；kic 405（GET） |
+| B2 | 文本元素 | `/sap/bc/adt/textelements/{programs,classes,functiongroups}`（textelements / plugin.xml） | 插件有证据 |
+| B6 | 语法检查 + 报告器 | relation `http://www.sap.com/adt/categories/check/relations/reporters` | 插件有证据 |
+| B8 | 未激活清单 | relation `http://www.sap.com/adt/relations/activation/inactiveobjects/update` + `inactivectsobjects.v1/v2+xml` | 插件有证据 |
+| C4 | 仓库分面/虚拟文件夹 | `/repository/informationsystem/virtualfolders`（POST）+ `repository.virtualfolders.request/result.v1+xml` + `categories/repository/virtualfolders/{contents,facetvalidation}` | 插件有证据；kic 405 |
+| C5 | 仓库词表 | `/repository/informationsystem/metadata`（405）+ `/packages/valuehelps/abaplanguageversions` + `ris/facets` + `facets.v1+xml` | 插件有证据；kic 405 |
+| C6 | 对象 URI | `/sap/bc/adt/navigation/target`（tools.core / AbapNavigationServices）+ 通用 `vit/wb/object_type/<t>/object_name/<n>` 形态 | 插件有证据 |
+| C7 | URI 反查仓库标识 | `/repository/informationsystem/fullnamemapping`（ris.whereused / RisWhereUsedMapper） | 插件有证据 |
+| C8 | nodepath | `/repository/nodepath`（ris.search / RepositoryTreePathService） | 插件有证据 |
+| C9 | 关键字文档 | relations `docu/abap/langu/docu`、`docu/abap/langu/docu/query`、`docu/{bdef,dcl,ddl,ddla,ddlx,srvd}/langu` + `docu.v1+html` | 插件有证据 |
+| C10 | 对象关系图 | `/sap/bc/adt/objectrelations/components`（bdef.ui tour；compatibility） | 插件有证据 |
+| C11 | 关系网络 | `/sap/bc/adt/objectrelations/network`（compatibility；tools.core） | 插件有证据 |
+| C12 | 对象分类 | `/sap/bc/adt/classifications`、`/classifications/{0}`、`/classifications/api/supportedTypes`（classification / plugin.xml；featuretoggle.ui / AddToggledObjectWizard） | 插件有证据；kic supportedTypes 200（18 项）、裸列表 400 |
+| C13 | ABAP Doc / KTD | `/sap/bc/adt/documentation/ktd/documents/{...}`（bdef.ui tour）；`/sap/bc/adt/abapsource/abapdoc` relation；`abapsource.abapdoc.exportjobs.v1+xml` / `exportresults.v1+zip`；`sktdv2+xml`；`dita/documentation` | 插件有证据 |
+| C14 | 权限对象 APS/IAM | media `aps.common.{actvtdetail,authdetail,restrictionsvh}+xml`、`aps.iam.appcreationtypes+xml`、`auth.{authabaplanguageversion,authcolsearchhelp,authdtelallowed,objfldsearchhelp}+xml` | 插件有证据（仅媒体；kic 未实测） |
+| D5 | 类型层级 | `/sap/bc/adt/abapsource/typehierarchy`（tools.abapsource / HierachyDiscovery）+ `typehierachy.result.v1+xml` | 插件有证据；kic 405 |
+| D6 | 元素信息 | `/sap/bc/adt/abapsource/codecompletion/elementinfo?uri`（tools.abapsource / AdtCodeElementInformationDiscovery） | 插件有证据 |
+| D7 | where-used snippets | `/repository/informationsystem/usageSnippets`（compatibility） | 插件有证据；kic 405 |
+| D13 | 重命名重构 | `/sap/bc/adt/refactorings?step=evaluate` + `refactorings` genericrefactoring 媒体 + 提供者 ID（`quickfixes/proposals/providers/refactoring/quickfixes/qf_rename` 等） | 插件有证据 |
+| D14 | 迁包 | `/sap/bc/adt/refactorings`（refactoring / RefactoringService） | 插件有证据 |
+| D15 | 符号出现位置 | `/sap/bc/adt/abapsource/occurencemarkers`（tools.abapsource / OccurrenceFinderServices）+ `occurrencemarkers` relation | 插件有证据 |
+| D16 | 代码补全 | `/sap/bc/adt/abapsource/codecompletion/{proposal,insertion}`（CodeCompletionService）+ `codeCompletionProposals.v1–v4+xml` | 插件有证据 |
+| D17 | 跳转定义 | `/sap/bc/adt/navigation/target` | 插件有证据 |
+| D20 | 函数组/模块 | `/sap/bc/adt/functions/groups/{...}`（functions / plugin.xml） | 插件有证据 |
+| E2 | 表技术设置 | media `ddic.technicalsettings.v1+xml` | 插件有证据（仅媒体） |
+| E9 | 消息类长文本 | `/sap/bc/adt/longtextdoc/messageclass/{...}`、`longtextdoc/codecompletion/templates`、`messageclass/validation{?objname,description}`（messageclass.ui / ShowPreviewForMarkDown、LongTextSourceService、MessageClassCheckNameService） | 插件有证据；kic 空尾 404（需对象名） |
+| F1 | DDLS CREATE VIEW SQL | media `ddl.createStatements+xml`、`ddl.ddlObjectReferences.v2–v4+xml` | 插件有证据（仅媒体） |
+| F2 | CDS 依赖图 | `/sap/bc/adt/ddic/ddl/dependencies/graphdata.*`（cds.ddl.ui/plugin.xml）+ relation `categories/ddic/ddl/dependencies/graphdata` + `cds.dependencies.{analysis,objectinfo}.v1+xml` | 插件有证据 |
+| F3 | CDS 字段信息 | `/sap/bc/adt/ddic/ddl/elementinfo`（`path` 多值 + 5 flags；cds.ddl / DdlElementInfoService、DdlPathQualificationService、BaseDdlCodeElementInfoService） | 插件有证据；kic POST/GET 200 但空；path 规则见分析文档 §8.8 |
+| F5 | CDS 测试替身 | relations `aunit/dbtestdoubles/cds/{dependencies,dependencies/info,testcases,testclass/source,validation}` + `aunit.dbtestdoubles.cds.*` 媒体 + `aunit.cds.dependencies.*` | 插件有证据 |
+| F11 | DDLA 注解定义 | `/sap/bc/adt/ddic/ddla/sources/...`（cds.ddla / plugin.xml）+ `cds.annotation.definitions.v1/v2+xml` | 插件有证据 |
+| F12 | 服务绑定类型 | relations `http://www.sap.com/adt/businessservices/servicebinding/bindingtypes/{release,schema,uiconfig}`（cds.servicebinding） | 插件有证据 |
+| F13 | 服务绑定发布/撤销/清理 | `/sap/bc/adt/businessservices/bindings`（cds.servicebinding / plugin.xml）+ `odatav2/{publishjobs,unpublishjobs,feap,fiorielementspreview}`、`odatav4/{publishjobs,unpublishjobs}`（ServiceBindingServices、FioriElementsPreviewBackEndCall）+ `businessservices/release/{?objectname,bindtype,bindtypeversion,repositoryid,servicename,serviceversion}` 模板 | 插件有证据 |
+| G1 | BAdI 定义（ENHS） | `enh.enhancementimplementations.v1+xml`、`enh.enhancements.v2/v3+xml`、`enhancements/enho`、`abapsource/enhancements` | 插件有证据（路径为 discovery relation 动态取） |
+| G2 | 增强点（ENHS） | `enh.enhancements.v2/v3`、`enh.enhancementoptions.v2`、`enhancements/enhs`、`enhancements/enhsxs/.+`（tools.abapsource.ui/plugin.xml） | 插件有证据 |
+| G4 | BAdI 实现（ENHO） | `enh.enhoxhb.v3/v4+xml` + `enhancements/enhoxh/.+`（plugin.xml） | 插件有证据 |
+| G5 | 隐式增强钩子（ENHO） | `enh.enhoxhh.v1/v2/v3+xml` + relation `enhancementOptions/enho` | 插件有证据 |
+| H2 | 传输创建/目标/项目 | `/sap/bc/adt/cts/transportrequests?targets=true`、`/cts/transportrequests/searchconfiguration`、`/cts/transportrequests/{id}/objectkeys?*`（tm.ui tour；tm.model / ObjectsWithKeysUtil）+ `cts/transportrequests/valuehelp/{attribute,ctsproject,object,target}` | 插件有证据 |
+| I1 | ATC 变体 | relation `atc/relations/variants/referenceVariant` + `atc/relations/results/*` | 插件有证据 |
+| I2 | ATC 自动修正工作清单 | `atc.autoqf.{preview,proposal,selection}.v1+xml` + relation `http://www.sap.com/adt/atc/autoquickfix` | 插件有证据（媒体/关系） |
+| I5 | 覆盖率 | `coverage.{cope,coveredobjects,measurements}.v1+xml` + `runtime/traces/coverage/results/{statements,bulkstatements}`、`measurements/coveredobjects` | 插件有证据（媒体/关系） |
+| I6 | 源码清理 | `/sap/bc/adt/abapsource/cleanup/source`（tools.abapsource / AbapSourceCleanupService） | 插件有证据 |
+| I7 | ABAP 美化器 | relation `categories/abapsource/prettyprinter` + `prettyprintersettings` + `ppsettings.v2–v5+xml` + `ddl.prettyPrinterConfiguration.v1+xml` | 插件有证据 |
+| J2 | ABAP 跟踪（ST12） | `/sap/bc/adt/runtime/traces/abaptraces` + `requests` + `objecttypes/*`（9 值）+ `processtypes/*`（8 值）（profiler / ProfilerUriDiscovery、BufferedObjectTypes、BufferedProcessTypes） | 插件有证据 |
+| J3 | Cross Trace | `/sap/bc/adt/crosstrace/traces/...`（crosstrace.ui）+ `crosstrace.{traces,records,activations,urimapping}.v1+xml`、`trace.full.v1+json` | 插件有证据 |
+| J4 | SQL Monitor | `/sap/bc/adt/sqlm`（tools.sqlm.model / ISqlmDiscovery）+ tools.sqlm 视图跳转 | 插件有证据 |
+| J5 | 动态日志点 | `/sap/bc/adt/dlp/logpoints`（compatibility / DiscoveryContentHandler） | 插件有证据 |
+| K3 | 按 DDL 源名读 CDS 数据 | `/sap/bc/adt/datapreview/cds`（compatibility）+ `ddlSourceName`/`rowNumber` 参数惯例 | 插件有证据；kic 400（参数名口径待核） |
+| M1 | Cloud 就绪性与 API 发布契约 | `/sap/bc/adt/apireleases/{meta,meta/features,meta/supportedcontracts,apis/...}`（apireleasestate/plugin.xml；compatibility）+ `apirelease.v2–v11+xml` 系列 + `apireleasecontract*` | 插件有证据；kic meta 400（需参数） |
+
+**计数**：上表 57 条 gap ID 有新增插件证据（其中 20 条同时有 kic 只读路由/结果实测：A3、A8、A26、A28、A31(nodestructure)、C4、C5、C12、D5、D7、B1、E9、F3、K3、M1 等）。A2/A4/A7/C1/I3/I4/J1 等既有已实现或已覆盖项不重复计入。
+
+### 6.2 130 条之外的新候选（插件里有证据，可评为新能力）
+
+| 候选 | 端点 / 媒体（来源） | 状态 |
+|---|---|---|
+| N1 兼容性图 | `/sap/bc/adt/compatibility/graph`（compatibility / GraphProviderFactory） | kic 200（32,008 B） |
+| N2 代理 URI 映射 | `/sap/bc/adt/repository/proxyurimappings`（tools.core / ProxyUri） | kic 405（POST-only） |
+| N3 仓库树节点 | `/sap/bc/adt/repository/nodestructure`（ris.search / RepositoryTreeService） | kic 405 |
+| N4 类型结构 | `/sap/bc/adt/repository/typestructure`（tools.core / RepositoryWbTypeService） | 插件有证据；kic 未实测 |
+| N5 参数清单 | `/sap/bc/adt/params/all/` | kic 404 |
+| N6 RFC 目标清单 | `/sap/bc/adt/rfc/destinations`（RfcDestinationsUriDiscovery） | kic 404 |
+| N7 AQD/ATO | `/sap/bc/adt/ana/aqd/{ddlsource/{object_name}/source/main,ato/settings}` | 插件有证据；kic 未实测 |
+| N8 NHI | `/sap/bc/adt/nhi/{dbprocedures,deliveryunits,deliveryunitproxies,validation,vendors}`（nhi.core） | 插件有证据；kic 未实测 |
+| N9 SQL 脚本/DB 过程代理 | `/sap/bc/adt/ddic/sqlscripts/validation`、`/ddic/dbprocedureproxies/` | 插件有证据；kic 未实测 |
+| N10 传输长描述 IDE 动作 | `/sap/bc/adt/ideactions/{objects,runtime}/scts_gen_long_desc[/runs]`（tm.ui） | 插件有证据；kic 未实测 |
+| N11 通用 feed | `/sap/bc/adt/feeds`（FeedReaderUriDiscovery） | 插件有证据 |
+| N12 长文本补全模板 | `longtextdoc/codecompletion/templates` | 插件有证据 |
+| N13 DDIC 经典视图 | `/sap/bc/adt/ddic/views`、`/ddic/views/`（ddic.view） | 插件有证据 |
+| N14 类型组 | `/sap/bc/adt/ddic/typegroups/...` | 插件有证据 |
+| N15 XSLT 转换 | `/sap/bc/adt/xslt/transformations`（transformation） | 插件有证据 |
+| N16 内存快照 | `/sap/bc/adt/runtime/memory/{snapshots/,snapshots/{id},snapdelta}`（memoryanalysis.ui） | 插件有证据 |
+| N17 AMDP 数据预览 | `/sap/bc/adt/datapreview/amdp`（及 `amdp/amdp`）+ `datapreview.amdp.v1+xml` | 插件有证据 |
+| N18 Web Dynpro（WDY）对象族 | 20+ `/sap/bc/adt/wdy/{applications,views,windows,componentcontrollers,customcontrollers,interfacecontrollers,componentinterfaces,components,applicationconfig,componentconfig,fpm*,interfaceviews,launchconfiguration,search}` | 插件有证据；kic 未实测 |
+| N19 ADT Chat / AI 面 | `chat.*`/`ai.mark.code.v1+json` 媒体 + `/atc/findings/itemid/{32hex}/index/...`（chatassistant / ChatAgentsClient） | 插件有证据；不是开发对象能力 |
+| N20 Quickfix 提供者 ID | `quickfixes/proposals/providers/<provider>/quickfixes/<id>`（如 `qf_rename`、`nf_create_cdstest_fill_testdat`） | 插件有证据 |
+| N21 FEAP/消费模型 | `businessservices/odatav2/{feap,fiorielementspreview}`、`businessservices/consmodels`、`serviceconsumptionmodel.v4–v6+xml` | 插件有证据 |
+| N22 传输日志文件 | `/sap/bc/adt/logs/file/{...}`（tm.ui / DisplayTransportLogs） | 插件有证据 |
+
+### 6.3 重点结论（与 `docs/eclipse-adt-plugin-analysis.md` §8.8 同步）
+
+- **F3**：`DdlElementInfoService` / `DdlPathQualificationService` 的请求面与 path 规则已从字节码抽清（POST 必须 `$node.` 开头，否则 kic 400 `ElementInfoBadRequest`；qualified path 规则为 `<dataSourceName>.<rest>` / `<targetEntityName>.<rest>` / select 别名解析、`$projection.` 剥离、`$parameters.`/`:param` 跳过、`$node.` 原样透传；GET 模式把 `$node...` 改写为 `DDDDL_HIERARCHY...`）。但 kic 上所有 `$node.<datasource>.<field>` 形式仍返回空 `<properties/>`（`$node` 本身返回 7,216 B `DDDDL_HIERARCHY`）→ **F3 仍不落实现**。
+- **F10 / lhc_***：279 个 bundle 无 `lhc` 字面量；Eclipse 行为实现向导只做 behaviorPool 类创建 + `IF_BEHAVIOR_CLASS_GENERATION` 模板（property key `Dummy`），无客户端二次生成调用 → `lhc_*` 是服务端行为，触发条件未决（kic 同 BDEF 仅空骨架）。
+- **RAP 生成器**：`uiservice`/`webapiservice`/`smbc` 的 content/schema/uiconfig 均可在 kic 只读取得（200）；content 默认 JSON 结构已记录（`general/businessObject.dataModelEntity/behavior{implementationType,implementationClass,draftTable}/serviceProjection/businessService.serviceDefinition+serviceBinding.bindingType`；`smbc` 另一套结构）；schema 为 JSON Schema（`rapassistant.json` / `mbcassistant.json`）。生成 POST 未验证（遵守只读）。
+- **BDEF implementationtypevalues**：discovery relation `http://www.sap.com/adt/categories/bdef/implementationtypevalues`；`NewBdefWizard` 模板 property `implementation_type`（候选值来自该 named-item 服务），`BdefValidationService` 同读该 key；BDEF 编辑器补全/元素信息查询参数 `uri`、`searchWord`。
 
 ---
 
