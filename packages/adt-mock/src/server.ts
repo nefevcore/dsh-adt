@@ -2329,6 +2329,78 @@ function hBindingTypes({ res }: RequestCtx): void {
   );
 }
 
+// ---- Repository object generators (RAP / business configuration) ----
+function hGenerators({ res }: RequestCtx): void {
+  res.setHeader('Content-Type', 'application/atom+xml;type=feed; charset=utf-8');
+  const entry = (id: string, base: string, title: string, summary: string): string =>
+    `<atom:entry><atom:content type="application/vnd.sap.adt.repository.generator.v1+json" src="${id}"/><atom:id>${id}</atom:id>` +
+    `<atom:link href="${base}/content" rel="http://www.sap.com/adt/repository/generator/content" type="application/vnd.sap.adt.repository.generator.content.v1+json"/>` +
+    `<atom:link href="${base}/schema" rel="http://www.sap.com/adt/repository/generator/schema" type="application/vnd.sap.adt.repository.generator.schema.v1+json"/>` +
+    `<atom:link href="${base}/uiconfig" rel="http://www.sap.com/adt/repository/generator/uiconfig" type="application/vnd.sap.adt.repository.generator.uiconfig.v1+json"/>` +
+    `<atom:link href="${base}" rel="http://www.sap.com/adt/repository/generator" type="application/vnd.sap.adt.repository.generator.v1+json"/>` +
+    `<atom:summary>${xmlEscape(summary)}</atom:summary><atom:title>${xmlEscape(title)}</atom:title></atom:entry>`;
+  res.end(
+    adtXml(
+      `<atom:feed xmlns:atom="http://www.w3.org/2005/Atom">` +
+        entry('smbc', '/sap/bc/adt/bct/generators/smbc', 'Business Configuration Maintenance Object', 'Generate Business Configuration app for Table') +
+        entry('uiservice', '/sap/bc/adt/businessservices/generators/uiservice', 'ABAP RESTful Application Programming Model: UI Service', 'UI Service') +
+        entry('webapiservice', '/sap/bc/adt/businessservices/generators/webapiservice', 'ABAP RESTful Application Programming Model: Web API Service', 'Web API Service') +
+        `</atom:feed>`,
+    ),
+  );
+}
+
+function hGeneratorPart({ res, url, path }: RequestCtx): void {
+  const m = /^\/(?:businessservices\/generators\/(uiservice|webapiservice)|bct\/generators\/(smbc))\/(content|schema|uiconfig)$/.exec(path);
+  const id = (m?.[1] ?? m?.[2] ?? 'uiservice').toLowerCase();
+  const part = m?.[3] ?? 'content';
+  if (part === 'content' && !url.searchParams.get('referencedObject')) {
+    res.statusCode = 400;
+    res.setHeader('Content-Type', 'application/xml; charset=utf-8');
+    res.end(errorXml('Parameter referencedObject could not be found'));
+    return;
+  }
+  res.setHeader('Content-Type', `application/vnd.sap.adt.repository.generator.${part}.v1+json; charset=utf-8`);
+  let body: unknown;
+  if (part === 'schema') {
+    body = {
+      $schema: 'http://json-schema.org/draft/2019-09/schema#',
+      $id: 'http://sap.com/schema/rapassistant.json',
+      title: 'RAP Layers',
+      type: 'object',
+      properties: { general: { type: 'object' }, businessObject: { type: 'object' } },
+    };
+  } else if (part === 'uiconfig') {
+    body = {
+      type: 'object',
+      properties: {
+        metadata: { sap: { adt: { hidden: true } } },
+        general: { sap: { adt: { description: 'The object on which the root entity of the business object is based upon.' } } },
+      },
+    };
+  } else if (id === 'smbc') {
+    body = {
+      businessConfManagement: { maintenanceObjectId: 'ZDEMO1', transportObject: '' },
+      options: { transportSelectionType: 'manual', addCopyAction: false, copyAbstractEntityName: 'ZD_CopyDemo1P' },
+      businessObject: { dataModel: { table: { name: 'ZBDEF_DEMO', entityName: 'Demo' } } },
+    };
+  } else {
+    body = {
+      general: { referenceObjectName: 'ZBDEF_DEMO', description: '' },
+      businessObject: {
+        dataModelEntity: { cdsName: '', entityName: '' },
+        behavior: { implementationType: 'Managed', implementationClass: '', draftTable: '' },
+      },
+      serviceProjection: { name: '' },
+      businessService: {
+        serviceDefinition: { name: '' },
+        serviceBinding: { bindingType: id === 'webapiservice' ? 'OData V4 - Web API' : 'OData V4 - UI' },
+      },
+    };
+  }
+  res.end(JSON.stringify(body));
+}
+
 async function hBdefValidation({ res, req }: RequestCtx): Promise<void> {
   await readBody(req);
   res.setHeader('Content-Type', 'application/vnd.sap.as+xml; charset=utf-8; dataname=com.sap.adt.StatusMessage');
@@ -2460,6 +2532,12 @@ const ROUTES: Route[] = [
   { method: 'GET', match: (c) => c.path === '/atc/variants', handler: hAtcVariants },
   { method: 'GET', match: (c) => /^\/docu\/[^/]+\/langu$/.test(c.path), handler: hKeywordDoc },
   // B1 routes (RAP / service bindings)
+  { method: 'GET', match: (c) => c.path === '/repository/generators', handler: hGenerators },
+  {
+    method: 'GET',
+    match: (c) => /^\/(?:businessservices\/generators\/(?:uiservice|webapiservice)|bct\/generators\/smbc)\/(?:content|schema|uiconfig)$/.test(c.path),
+    handler: hGeneratorPart,
+  },
   { method: 'GET', match: (c) => c.path === '/businessservices/bindings/bindingtypes', handler: hBindingTypes },
   { method: 'POST', csrf: true, match: (c) => c.path === '/bo/behaviordefinitions/validation', handler: hBdefValidation },
   { method: 'GET', match: (c) => c.path.startsWith('/businessservices/bindings/'), handler: hSrvbGet },

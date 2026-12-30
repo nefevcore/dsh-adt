@@ -61,6 +61,24 @@ export interface AdtServiceLink {
   description?: string;
 }
 
+/** One link of an object-generator Atom entry (rel URI + href + media type). */
+export interface AdtGeneratorLink {
+  rel: string;
+  href: string;
+  type?: string;
+}
+
+/** One repository object generator from the generators Atom feed. */
+export interface AdtGenerator {
+  /** Generator id, e.g. `uiservice`, `webapiservice`, `smbc`. */
+  id: string;
+  title?: string;
+  summary?: string;
+  /** `src` of the entry's generator content element (usually the id). */
+  contentSrc?: string;
+  links: AdtGeneratorLink[];
+}
+
 /** One hit of an object search. */
 export interface AdtObjectSearchHit {
   objectName: string;

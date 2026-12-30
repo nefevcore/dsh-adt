@@ -10,7 +10,7 @@
  *   - with `name` + `type`: the per-type creation validation (dry-run before
  *     adt_write_object — name clashes, namespace rules, reserved words)
  */
-import { defineTool } from '../tooldef.js';
+import { defineTool, type JsonValue } from '../tooldef.js';
 import { TYPE_MAP } from '../resolve.js';
 import {
   sessionCwd,
@@ -42,7 +42,10 @@ export function creatableTypeTools(deps: ToolDeps) {
         '"which types can I create HERE"). WITH `name` + `type`: the per-type creation VALIDATION (server-side dry run BEFORE ' +
         'adt_write_object — catches name clashes, namespace and reserved-name violations; SEVERITY=ERROR means the create would fail). ' +
         'Read-only — validation never writes. With `bindingTypes: true`: the service-binding type catalog (F12, `/businessservices/bindings/bindingtypes`). ' +
-        "With `packageValueHelp`: one package-creation value help (A28) — 'softwarecomponents' | 'transportlayers' | 'applicationcomponents' | 'translationrelevances' | 'abaplanguageversions'.",
+        "With `packageValueHelp`: one package-creation value help (A28) — 'softwarecomponents' | 'transportlayers' | 'applicationcomponents' | 'translationrelevances' | 'abaplanguageversions'. " +
+        'With `generators: true`: the repository object generators advertised by this backend (RAP UI/Web API service wizards + business configuration; `/repository/generators` Atom feed). ' +
+        "With `generator` (an id from that list) + optional `generatorPart` ('content' default | 'schema' | 'uiconfig') and `referencedObject` (URI, required by content on real backends): " +
+        "read that generator's wizard definition JSON (content = pre-filled input structure; schema = JSON Schema; uiconfig = `sap.adt.*` form annotations).",
       parameters: {
         name: {
           type: 'string',
@@ -67,6 +70,27 @@ export function creatableTypeTools(deps: ToolDeps) {
           type: 'string',
           description:
             "Package creation value help (A28): 'softwarecomponents' | 'transportlayers' | 'applicationcomponents' | 'translationrelevances' | 'abaplanguageversions' — returns the named items (name/description/data).",
+        },
+        generators: {
+          type: 'boolean',
+          description:
+            'Repository object generators mode: list the generators advertised by the backend (feed entries with id/title/summary and part links content/schema/uiconfig/…).',
+        },
+        generator: {
+          type: 'string',
+          description:
+            "Generator read mode: generator id from the `generators` list (e.g. 'uiservice', 'webapiservice', 'smbc').",
+        },
+        generatorPart: {
+          type: 'string',
+          enum: ['content', 'schema', 'uiconfig'],
+          description:
+            "Generator read mode: which generator resource to fetch — 'content' (default, pre-filled wizard JSON), 'schema' (JSON Schema), 'uiconfig' (form annotations).",
+        },
+        referencedObject: {
+          type: 'string',
+          description:
+            "Generator read mode: referenced object URI passed as `referencedObject` (e.g. '/sap/bc/adt/bo/behaviordefinitions/z162969_demo1'). Required by the content form on real backends.",
         },
         ...DESTINATION_PARAM,
       },
@@ -109,6 +133,45 @@ export function creatableTypeTools(deps: ToolDeps) {
                 },
               },
             },
+            generatorCount: { type: 'integer' },
+            generators: {
+              type: 'array',
+              items: {
+                type: 'object',
+                additionalProperties: false,
+                properties: {
+                  id: { type: 'string', required: true },
+                  title: { type: 'string' },
+                  summary: { type: 'string' },
+                  contentSrc: { type: 'string' },
+                  links: {
+                    type: 'array',
+                    required: true,
+                    items: {
+                      type: 'object',
+                      additionalProperties: false,
+                      properties: {
+                        rel: { type: 'string', required: true },
+                        href: { type: 'string', required: true },
+                        type: { type: 'string' },
+                      },
+                    },
+                  },
+                },
+              },
+            },
+            generator: {
+              type: 'object',
+              additionalProperties: false,
+              properties: {
+                id: { type: 'string', required: true },
+                part: { type: 'string', required: true },
+                referencedObject: { type: 'string' },
+                contentType: { type: 'string', required: true },
+                bytes: { type: 'integer', required: true },
+                data: { type: 'object', additionalProperties: true },
+              },
+            },
             count: { type: 'integer' },
             types: {
               type: 'array',
@@ -140,6 +203,28 @@ export function creatableTypeTools(deps: ToolDeps) {
           },
         },
         render: (_args, value) => {
+          if (value.generator !== undefined) {
+            const g = value.generator;
+            const lines = [
+              `Generator ${g.id} — ${g.part}${g.referencedObject ? ` for ${g.referencedObject}` : ''} (${g.bytes} bytes, ${g.contentType})`,
+              JSON.stringify(g.data ?? {}, null, 2),
+            ];
+            const rendered = lines.join('\\n');
+            return text(rendered.length > 6000 ? `${rendered.slice(0, 6000)}\\n… (truncated; full JSON in the structured result)` : rendered);
+          }
+          if (value.generators !== undefined) {
+            const lines = [`Object generators: ${value.generatorCount ?? value.generators.length}`];
+            for (const g of value.generators) {
+              const parts = g.links
+                .map((l) => l.rel.split('/').pop() ?? l.rel)
+                .filter((part) => ['content', 'schema', 'uiconfig', 'preview', 'validation'].includes(part));
+              lines.push(
+                `- ${g.id}${g.title ? ` — ${g.title}` : ''}${g.summary ? ` (${g.summary})` : ''}` +
+                  (parts.length ? ` [${parts.join(', ')}]` : ''),
+              );
+            }
+            return text(lines.join('\\n'));
+          }
           if (value.packageValueHelp !== undefined) {
             const v = value.packageValueHelp;
             return text(
@@ -183,6 +268,67 @@ export function creatableTypeTools(deps: ToolDeps) {
       isConcurrencySafe: () => true,
       execute: async (args, exec) => {
         const entry = await registry.require(destinationOf(args), sessionCwd(exec));
+
+        // ---- repository object generators (RAP / business configuration) ------
+        if (args.generators === true) {
+          const generators = await entry.client.listGenerators({ signal: exec.signal });
+          return { generatorCount: generators.length, generators };
+        }
+        const generatorId = optStr(args.generator)?.trim();
+        if (generatorId) {
+          const partRaw = (optStr(args.generatorPart) ?? 'content').trim().toLowerCase();
+          const PARTS = ['content', 'schema', 'uiconfig'] as const;
+          if (!(PARTS as readonly string[]).includes(partRaw)) {
+            throw new Error(`adt_object_types: unknown generatorPart '${partRaw}' (${PARTS.join(', ')})`);
+          }
+          const part = partRaw as (typeof PARTS)[number];
+          const referencedObject = optStr(args.referencedObject)?.trim();
+          const generators = await entry.client.listGenerators({ signal: exec.signal });
+          const generator = generators.find((g) => g.id.toLowerCase() === generatorId.toLowerCase());
+          if (!generator) {
+            throw new Error(
+              `adt_object_types: unknown generator '${generatorId}' (available: ${generators.map((g) => g.id).join(', ') || 'none'})`,
+            );
+          }
+          const link = generator.links.find((l) => l.rel.toLowerCase().endsWith(`/generator/${part}`));
+          if (!link) {
+            throw new Error(`adt_object_types: generator '${generator.id}' exposes no '${part}' link`);
+          }
+          if (part === 'content' && !referencedObject) {
+            throw new Error(
+              "adt_object_types: generator part 'content' needs `referencedObject` — the URI of the referenced object " +
+                "(e.g. '/sap/bc/adt/bo/behaviordefinitions/z162969_demo1'); real backends answer 400 Parameter referencedObject could not be found without it",
+            );
+          }
+          const resource = await entry.client.readGeneratorResource(link.href, {
+            referencedObject,
+            signal: exec.signal,
+          });
+          let parsed: JsonValue;
+          try {
+            parsed = JSON.parse(resource.text) as JsonValue;
+          } catch {
+            throw new Error(
+              `adt_object_types: generator '${generator.id}/${part}' did not return JSON (content-type ${resource.contentType || 'unknown'}): ${resource.text.slice(0, 200)}`,
+            );
+          }
+          const data: Record<string, JsonValue> =
+            parsed !== null && typeof parsed === 'object' && !Array.isArray(parsed)
+              ? parsed
+              : Array.isArray(parsed)
+                ? { items: parsed }
+                : { value: parsed };
+          return {
+            generator: {
+              id: generator.id,
+              part,
+              ...(referencedObject ? { referencedObject } : {}),
+              contentType: resource.contentType,
+              bytes: resource.bytes,
+              data,
+            },
+          };
+        }
 
         // ---- service binding types (F12) -------------------------------------
         if (args.bindingTypes === true) {

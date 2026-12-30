@@ -351,5 +351,14 @@ export const ENDPOINTS = {
   /** BDEF validation (F9; POST saved source, query objname/description/packagename). */
   bdefValidation: (query?: AdtQueryParams) =>
     `${ADT_BASE}/bo/behaviordefinitions/validation${toQuery(query)}`,
+
+  /**
+   * Repository object generators feed (RAP / business-configuration wizards;
+   * Atom feed, entries carry `…/repository/generator/{content,schema,uiconfig}`
+   * links). Real-system evidence (deloitte-kic, 2026-12-30): 3 entries —
+   * smbc, uiservice, webapiservice; requires `Accept: application/atom+xml;type=feed`.
+   */
+  repositoryGenerators: (query?: AdtQueryParams) =>
+    `${ADT_BASE}/repository/generators${toQuery(query)}`,
 } as const;
 

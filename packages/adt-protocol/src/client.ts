@@ -44,6 +44,8 @@ import type {
   AdtDiscovery,
   AdtDumpDetail,
   AdtDumpSummary,
+  AdtGenerator,
+  AdtGeneratorLink,
   AdtMessage,
   AdtObjectProperty,
   AdtObjectRef,
@@ -1805,6 +1807,71 @@ export class AdtClient {
       });
     }
     return out;
+  }
+
+  /**
+   * Repository object generators (RAP UI/Web API services + business
+   * configuration maintenance object): GET the generators Atom feed. Each
+   * entry carries `…/repository/generator/{content,schema,uiconfig,…}` links
+   * that {@link readGeneratorResource} fetches. Verified on deloitte-kic S4C
+   * (2026-12-30): 3 entries — smbc, uiservice, webapiservice. The feed needs
+   * `Accept: application/atom+xml;type=feed` (other accepts 406 there).
+   */
+  async listGenerators(options: { signal?: AbortSignal } = {}): Promise<AdtGenerator[]> {
+    const res = await this.request({
+      path: ENDPOINTS.repositoryGenerators(this.baseQuery()),
+      accept: 'application/atom+xml;type=feed, application/atom+xml, application/xml',
+      signal: options.signal,
+    });
+    const root = tryParseXml(res.text);
+    if (!root) return [];
+    const out: AdtGenerator[] = [];
+    for (const entry of children(root, 'entry')) {
+      const content = child(entry, 'content');
+      const contentSrc = content ? attr(content, 'src') : undefined;
+      const id = childText(entry, 'id') || contentSrc || '';
+      if (!id) continue;
+      const links: AdtGeneratorLink[] = [];
+      for (const link of children(entry, 'link')) {
+        const rel = attr(link, 'rel');
+        const href = attr(link, 'href');
+        if (!rel || !href) continue;
+        const type = attr(link, 'type');
+        links.push({ rel, href, ...(type ? { type } : {}) });
+      }
+      out.push({
+        id,
+        ...(childText(entry, 'title') ? { title: childText(entry, 'title') } : {}),
+        ...(childText(entry, 'summary') ? { summary: childText(entry, 'summary') } : {}),
+        ...(contentSrc ? { contentSrc } : {}),
+        links,
+      });
+    }
+    return out;
+  }
+
+  /**
+   * Fetch one generator resource URL taken from the generators feed
+   * (`content` / `schema` / `uiconfig`). `referencedObject` is sent as the
+   * documented `{?referencedObject}` template parameter (real backends
+   * require it for the content form: 400 `Parameter referencedObject could
+   * not be found` when omitted).
+   */
+  async readGeneratorResource(
+    href: string,
+    options: { referencedObject?: string; signal?: AbortSignal } = {},
+  ): Promise<{ contentType: string; bytes: number; text: string }> {
+    if (!href.startsWith('/sap/bc/adt/')) {
+      throw new AdtError(`ADT: generator resource path must start with /sap/bc/adt/ (got '${href}')`);
+    }
+    const query = this.baseQuery(options.referencedObject ? { referencedObject: options.referencedObject } : {});
+    const res = await this.request({
+      path: `${href}${toQuery(query)}`,
+      accept: 'application/json, application/xml, */*',
+      signal: options.signal,
+    });
+    const text = res.text;
+    return { contentType: res.headers.get('content-type') ?? '', bytes: text.length, text };
   }
 
   /**

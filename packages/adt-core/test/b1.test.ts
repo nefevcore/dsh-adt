@@ -60,6 +60,55 @@ test('F12: adt_object_types bindingTypes lists service binding types', async () 
   assert.equal(rows[1]!.description, '0');
 });
 
+test('RAP generators: adt_object_types lists generators and reads content/schema/uiconfig', async () => {
+  const list = await by.get('adt_object_types')!.execute({ generators: true }, exec);
+  assert.equal(list.generatorCount, 3);
+  const gens = list.generators as Array<{ id: string; title?: string; summary?: string; links: Array<{ rel: string; href: string; type?: string }> }>;
+  assert.deepEqual(gens.map((g) => g.id).sort(), ['smbc', 'uiservice', 'webapiservice']);
+  const ui = gens.find((g) => g.id === 'uiservice')!;
+  assert.ok(ui.links.some((l) => l.rel.endsWith('/generator/content') && l.href === '/sap/bc/adt/businessservices/generators/uiservice/content'));
+
+  const read = await by.get('adt_object_types')!.execute(
+    { generator: 'uiservice', referencedObject: '/sap/bc/adt/bo/behaviordefinitions/zbdef_demo' },
+    exec,
+  );
+  const g = read.generator as {
+    id: string;
+    part: string;
+    referencedObject?: string;
+    contentType: string;
+    data: { general: { referenceObjectName: string }; businessService: { serviceBinding: { bindingType: string } } };
+  };
+  assert.equal(g.id, 'uiservice');
+  assert.equal(g.part, 'content');
+  assert.equal(g.referencedObject, '/sap/bc/adt/bo/behaviordefinitions/zbdef_demo');
+  assert.equal(g.data.general.referenceObjectName, 'ZBDEF_DEMO');
+  assert.equal(g.data.businessService.serviceBinding.bindingType, 'OData V4 - UI');
+
+  const schema = await by.get('adt_object_types')!.execute({ generator: 'webapiservice', generatorPart: 'schema' }, exec);
+  assert.match((schema.generator as { contentType: string }).contentType, /generator\.schema\.v1\+json/);
+  assert.equal((schema.generator as { data: { title: string } }).data.title, 'RAP Layers');
+
+  const ui2 = await by.get('adt_object_types')!.execute(
+    { generator: 'smbc', generatorPart: 'uiconfig', referencedObject: '/sap/bc/adt/ddic/tables/srvb_head' },
+    exec,
+  );
+  assert.equal((ui2.generator as { id: string }).id, 'smbc');
+
+  await assert.rejects(
+    () => by.get('adt_object_types')!.execute({ generator: 'uiservice' }, exec),
+    /needs `referencedObject`/,
+  );
+  await assert.rejects(
+    () => by.get('adt_object_types')!.execute({ generator: 'nope' }, exec),
+    /unknown generator 'nope'/,
+  );
+  await assert.rejects(
+    () => by.get('adt_object_types')!.execute({ generator: 'uiservice', generatorPart: 'bogus' }, exec),
+    /generatorPart/,
+  );
+});
+
 test('F11: adt_object_read DDLA reads annotation definition source', async () => {
   const res = await by.get('adt_object_read')!.execute({ type: 'DDLA', name: 'ABAPCATALOG' }, exec);
   assert.match(String(res.source), /annotation AbapCatalog/);
