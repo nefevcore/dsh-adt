@@ -1,6 +1,6 @@
 # adt_* 工具清单 — 入参 / 返回参考
 
-> 覆盖 `@nefevcore/abap-adt-dsh-plugin` 当前注册的全部 **41 个工具**（0.14.0 吸纳 SAP 官方 ADT MCP 工具面后新增 5 个：`adt_object_types` / `adt_quickfix` / `adt_atc_exemption` / `adt_gateway_errors` / `adt_transport_diff`；`adt_release_transport` 已按评审意见移除：释放传输是人工决策，协议客户端能力保留但不暴露给 Agent；`adt_batch_checks` 已由协议级 `adt_batch` + `adt_release_gate` 取代；0.9.0 精简批次：9 个 CRUD 工具并入 `adt_object_*` 四件套，`adt_push_object` 并入 edit 的 `sourceFile`，文本元素读取并入 read 的 `part`，list/get 三对与调试器五件套各并为单工具——见 `docs/tool-consolidation-plan.md`）。
+> 覆盖 `@nefevcore/abap-adt-dsh-plugin` 当前注册的全部 **40 个工具**（0.14.0 吸纳 SAP 官方 ADT MCP 工具面后新增 5 个：`adt_object_types` / `adt_quickfix` / `adt_atc_exemption` / `adt_gateway_errors` / `adt_transport_diff`；`adt_release_transport` 已按评审意见移除：释放传输是人工决策，协议客户端能力保留但不暴露给 Agent；`adt_batch_checks` 已由协议级 `adt_batch` + `adt_release_gate` 取代；0.9.0 精简批次：9 个 CRUD 工具并入 `adt_object_*` 四件套，`adt_push_object` 并入 edit 的 `sourceFile`，文本元素读取并入 read 的 `part`，list/get 三对与调试器五件套各并为单工具——见 `docs/tool-consolidation-plan.md`；2026-12-30 日志统一入口批次：`adt_dumps` + `adt_gateway_errors` 并入 `adt_log_read {source:'dump'|'gateway'}`，旧名退役进 `REMOVED_LOG_GROUP_TOOLS` + `CONSOLIDATION_MIGRATION`——见 `docs/log-error-consolidation.md`）。
 > 标记约定：🛡 = 经过**目标目的地**的权限策略校验；⏱ = 自定义超时；🔒 = 声明 `isConcurrencySafe`（可并发/只读）。
 > 通用参数 `destination`（string，可省略 = 默认目的地）适用于除 `adt_local_check` / `adt_permissions` / `adt_list_destinations` / `adt_list_gui_connections` / `adt_create_destination` 外的所有工具，下表不再重复。
 > 通用对象引用三元组：`objectUri`（精确 URI，优先）/ `name` / `type`（短码或 ADT 形式，如 CLAS 或 CLAS/OC）。
@@ -215,7 +215,7 @@ ATC 豁免治理流——**豁免是「申请 + 人工审批」**，审批本身
 - **入参**：`packageName` 或 `objects[] { name*, type? }`；`stages`（默认全部）；`variant`；`maxObjects`（默认 100，钳 1–500）。
 - **返回**：`objectCount, truncated?, note?, verdict ('go'|'no-go'), stages[] { stage, pass, summary }`（截断时 note 明示「verdict 只覆盖前 N 个对象」）。
 
-## 8a. 执行与错误分析（3）
+## 8a. 执行与错误分析（2）
 
 ### adt_execute ⏱330s
 在目标系统上运行 ABAP 并取回控制台输出——写→激活→执行→观察 的行为验证闭环。
@@ -223,16 +223,15 @@ ATC 豁免治理流——**豁免是「申请 + 人工审批」**，审批本身
 - **返回**：`kind, name, status, output, outputLines`。
 - **策略**：`allowExecution`（默认开；只读目的地的总闸——任意 ABAP 都可能改库）。
 
-### adt_dumps 🔒（D 组合并：list + detail 一体）
-ABAP 短转储（ST22）读取，**单工具两形**：**无 `dumpId`** = 转储列表（feed）；**带 `dumpId`** = 单个转储详情（结构化分节/HTML 概览/纯文本分析视图）。
-- **入参**：`dumpId`（给出 = 详情形，来自 list 形的 id）；`view`（default=结构化分节 / summary=HTML / formatted=纯文本分析视图）；list 形：`user`（按会话用户过滤）、`from`/`to`（YYYYMMDD 或 YYYYMMDDHHMMSS，服务端过滤）、`top`（默认 20，钳 1–100）、`skip`。
-- **返回**：list 形 `count, note?, dumps[] { id, title, category?, user?, updatedAt? }`；detail 形 `id, view, title?, sections[] { name, value }, raw?`。
+### adt_log_read 🔒（统一日志/错误入口：原 `adt_dumps` + `adt_gateway_errors` 并入）
+统一只读日志/错误读取（`docs/log-error-consolidation.md` Phase A）：**`source` 必填**——`dump` = ABAP 短转储（ST22 短转储 / short dump）；`gateway` = SAP Gateway 错误日志（OData / ICF 请求失败，`/gw/errorlog`）。**单工具两形**：**不给 `id`** = 过滤后的 feed（按用户、时间段过滤，`top`/`skip` 分页，满页判定多取一行）；**给 `id`** = 单条详情（dump = feed 的 dump id 三视图；gateway = `<type>/<transactionId>`，或旧别名 `type` + `transactionId` 两者都传）。只读、零策略门。旧名 `adt_dumps` / `adt_gateway_errors` 已退役（`REMOVED_LOG_GROUP_TOOLS` + `CONSOLIDATION_MIGRATION`）。
+- **入参**：`source`*（`dump` | `gateway`）；`id`（详情键）；`view`（dump 详情：default=结构化分节 / summary=HTML 概览 / formatted=纯文本分析视图）；list 形：`user`、`from`/`to`（YYYYMMDD 或 YYYYMMDDHHMMSS，服务端过滤）、`top`（默认 20，钳 1–100）、`skip`；`severity`（v1 两源只含 error——传其他值照常返回并 note 说明）；`object`（best-effort 客户端标题/消息过滤，note 注明非服务端过滤）；迁移别名 `dumpId`（= source dump + id）/ `type`+`transactionId`（gateway 详情）。
+- **返回（统一结构）**：`{ source, mode: 'list'|'detail', count, note?, entries[] { id, source, severity?, timestamp?, user?, object?, code?, message, extra? }, detail? }`。
+  - dump 列表项：`id, message=title, code=category, severity:'error', timestamp=updatedAt, user, extra:{ title, category }`；dump 详情 `detail { id, source, message, title?, view, sections[] { name, value }, raw?, rawTruncated?, note? }`（raw 超 8000 字符截断 `rawTruncated:true`；受限后端 default 仅元数据 → 自动回退 formatted + note）。
+  - gateway 列表项：`id='<type>/<transactionId>', code=type, message=shortText, severity:'error', timestamp=dateTime, user, extra:{ transactionId, package, applicationComponent, client, requestKind }`；gateway 详情 `detail { id, source, severity, message, type, transactionId, shortText, service? { namespace, serviceName, serviceVersion, groupId, … }, errorInfo?, exceptions?[] { type, text, raiseLocation }, sourceLines?[] { number, content, isError }, errorLine?, callStack?[] { number, event, program, name, line } }`。gateway 详情需 `id` 或 **BOTH type and transactionId**。
 - **满页判定（多取一行）**：list 形实际请求 `top+1` 行——多出一行即说明"还有更多"，note 写 `showing N, and there may be more; raise top, or page with skip=… / narrow by user / from / to`；恰好 N 行与"N 行还有更多"区分开，不编造总数。
-
-### adt_gateway_errors 🔒
-SAP Gateway 错误日志（`/sap/bc/adt/gw/errorlog` feed）——`adt_dumps`（ST22）的 OData 对应物：OData 服务 / 服务绑定 / ICF 请求失败而转储 feed 里什么都没有时看这里。**单工具两形**：**不同时传 `type` + `transactionId`** = 过滤后的 feed（按用户、时间段过滤，`top`/`skip` 分页）；**两者都传**（均来自 feed）= 单条错误详情——失败服务信息（命名空间 / 名称 / 版本 / 组）、错误上下文与抛出的异常、错误行附近的源码摘录、ABAP 调用栈。只读。
-- **入参**：`type` + `transactionId`（详情形）；`user`；`from`/`to`（YYYYMMDD 或 YYYYMMDDHHMMSS）；`top`（默认 20，钳 1–100）；`skip`。
-- **返回**：list 形 `count, note?, errors[] { type, transactionId, shortText, package?, applicationComponent?, dateTime?, user?, client?, requestKind? }`；detail 形 `detail { type, transactionId, shortText, service? { namespace, serviceName, serviceVersion, groupId, … }, errorInfo?, exceptions?[] { type, text, raiseLocation }, sourceLines?[] { number, content, isError }, errorLine?, callStack?[] { number, event, program, name, line } }`。
+- **服务缺失**：按 source 给定向提示（ST22 `/runtime/dumps` 缺失提示看运行输出/单测消息；`/gw/errorlog` 缺失提示看 dump/ATC）。
+- **v1.1 计划**：`source:'trace'|'sqlm'` 暂未实现（当前经 `adt_call` 取原始端点）；`applog`/`syslog`/`targetFile` 落盘暂缓或不做。
 ## 8c. 文本元素（并入 read 的 part）
 
 > **C 组处置（0.9.0）**：文本元素读取已并入 `adt_object_read {part:"textelements"}`——见 §3 的 adt_object_read 条目。

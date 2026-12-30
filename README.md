@@ -2,10 +2,10 @@
 
 [![npm](https://img.shields.io/npm/v/@nefevcore/abap-adt-dsh-plugin?label=%40nefevcore%2Fabap-adt-dsh-plugin)](https://www.npmjs.com/package/@nefevcore/abap-adt-dsh-plugin)
 [![license](https://img.shields.io/badge/license-MIT-green)](#许可证)
-[![tests](https://img.shields.io/badge/tests-492-brightgreen)](#测试)
+[![tests](https://img.shields.io/badge/tests-493-brightgreen)](#测试)
 [![dsh plugin](https://img.shields.io/badge/dsh--plugin-listed-blue)](https://github.com/topics/dsh-plugin)
 
-> **English** — Agent-native SAP ABAP access for [DeepSeek Harness (DSH)](https://github.com/deepseek-ai/deepseek-harness): a Cordis plugin that speaks the SAP ADT REST protocol directly (`/sap/bc/adt`; no SAP libraries, no IDE) and registers **37 `adt_*` tools** covering the full loop *search → read → edit → activate → unit test → ATC → transport → execute → debug → error analysis*, plus agent-scale capabilities (protocol-level `$batch`, whole-package release gates, DDIC structured editors, one-step table creation from field lists, conflict-checked local snapshots, local export, offline abaplint, method-level read/edit, dependency-contract context prologues, a read-only capability sweep, transport co-change analysis) and — absorbing the official SAP ADT MCP toolset's highlights — **quickfix evaluate/apply** (`adt_quickfix`), the **ATC exemption workflow** (`adt_atc_exemption`), the **creatable-type catalog + server-side creation validation** (`adt_object_types`), the **SAP Gateway error log** (`adt_gateway_errors`, the OData counterpart of ST22 dumps) and **transport-content unified diffs** (`adt_transport_diff`, the review material for the human release decision); every tool carries an explicit READ-ONLY / MUTATING governance annotation in its description. Conversational destination management (create connections from the local SAP GUI list by just chatting). Governance is two-sided: write-side per-destination policy knobs with dev/qa/prd environment profiles, read-side sensitive-table blocklists for data preview. Releasing a transport is deliberately a human decision and not exposed as a tool. Ships with a zero-config mock server, so you can try everything without an SAP system. Agent-facing usage guide with the critical limitations first: [docs/agent-guide.md](docs/agent-guide.md).
+> **English** — Agent-native SAP ABAP access for [DeepSeek Harness (DSH)](https://github.com/deepseek-ai/deepseek-harness): a Cordis plugin that speaks the SAP ADT REST protocol directly (`/sap/bc/adt`; no SAP libraries, no IDE) and registers **40 `adt_*` tools** covering the full loop *search → read → edit → activate → unit test → ATC → transport → execute → debug → error analysis*, plus agent-scale capabilities (protocol-level `$batch`, whole-package release gates, DDIC structured editors, one-step table creation from field lists, conflict-checked local snapshots, local export, offline abaplint, method-level read/edit, dependency-contract context prologues, a read-only capability sweep, transport co-change analysis) and — absorbing the official SAP ADT MCP toolset's highlights — **quickfix evaluate/apply** (`adt_quickfix`), the **ATC exemption workflow** (`adt_atc_exemption`), the **creatable-type catalog + server-side creation validation** (`adt_object_types`), the **unified log / error reader** (`adt_log_read`: ST22 short dumps + SAP Gateway error log, with trace / SQLM sources planned) and **transport-content unified diffs** (`adt_transport_diff`, the review material for the human release decision); every tool carries an explicit READ-ONLY / MUTATING governance annotation in its description. Conversational destination management (create connections from the local SAP GUI list by just chatting). Governance is two-sided: write-side per-destination policy knobs with dev/qa/prd environment profiles, read-side sensitive-table blocklists for data preview. Releasing a transport is deliberately a human decision and not exposed as a tool. Ships with a zero-config mock server, so you can try everything without an SAP system. Agent-facing usage guide with the critical limitations first: [docs/agent-guide.md](docs/agent-guide.md).
 
 在 [DeepSeek Harness (DSH)](https://github.com/deepseek-ai/deepseek-harness) 上直接访问 SAP ABAP 系统的插件与协议客户端。
 
@@ -68,7 +68,7 @@ plugin_manager { action: "install_bundle", target: "<仓库>/packages/dsh-abap-w
 
 0.7.0 起仓库分为**纯内核**与**宿主适配**两层：
 
-- **`@nefevcore/abap-adt-core`（纯内核）**——全部 41 个 `adt_*` 工具、目的地注册表、双向治理策略、OCC 快照、锁账本、调试器会话、配置分层。零 DSH 依赖，主入口 `assembleAdtTools(deps, host)` 聚合工具目录（参数已是标准 JSON Schema），并导出 `AdtRegistry` / `LockLedger` / `DebuggerManager` / `composeLayers` / `deepCompact` 等全部引擎件。宿主适配三个结构化缝（定义在内核 `src/tooldef.ts`）：
+- **`@nefevcore/abap-adt-core`（纯内核）**——全部 40 个 `adt_*` 工具、目的地注册表、双向治理策略、OCC 快照、锁账本、调试器会话、配置分层。零 DSH 依赖，主入口 `assembleAdtTools(deps, host)` 聚合工具目录（参数已是标准 JSON Schema），并导出 `AdtRegistry` / `LockLedger` / `DebuggerManager` / `composeLayers` / `deepCompact` 等全部引擎件。宿主适配三个结构化缝（定义在内核 `src/tooldef.ts`）：
 
   - `ToolHost.get('fs')` → `AdtFileSystem`（快照/导出/本地检查的文件面；DSH 的 dsh-fs 服务结构兼容，其他宿主给小适配器）
   - `ToolHost.get('credentials')` → 密码引用解析缝（`ADT_<NAME>_PASSWORD` 词汇）
@@ -79,7 +79,7 @@ plugin_manager { action: "install_bundle", target: "<仓库>/packages/dsh-abap-w
 
 - **`@nefevcore/abap-adt-workbench`（可选 Web UI）**——profile 级 bundle：右侧边栏的「ABAP 工作台」tab（原生关闭/拖宽/分屏/全屏；活动栏 + 可收起的工作台侧边栏 + 编辑器），宿主侧提供 `abapWorkbench` 服务与鉴权的 `POST /api/abap-workbench`；预设插件挂载时把 live `AdtRegistry` 作为 provider 附着，并在 `adt_object_read`/`write`/`edit`/`delete` 前后捕获源码生成 diff。工作台自身不含 ADT 协议代码，安装/使用见上文「ABAP 工作台」。
 
-- **AgentChat 内置行 `ac-sap-adt`**（[AgentChat 仓库](https://github.com/nefevcore/AgentChat) `src/ac-sap-adt/`）——第二宿主适配：37 工具带 `sap-adt` 能力标签门禁（Agent tags 显式授予才可见）；fs 缝 = 数据根子树内的 node:fs 适配器，credentials 缝 = 加密凭据存储；依赖 `@nefevcore/abap-adt-core`（semver），demo 目的地同样开箱即用。
+- **AgentChat 内置行 `ac-sap-adt`**（[AgentChat 仓库](https://github.com/nefevcore/AgentChat) `src/ac-sap-adt/`）——第二宿主适配：40 工具带 `sap-adt` 能力标签门禁（Agent tags 显式授予才可见）；fs 缝 = 数据根子树内的 node:fs 适配器，credentials 缝 = 加密凭据存储；依赖 `@nefevcore/abap-adt-core`（semver），demo 目的地同样开箱即用。
 
   （0.6.0 曾以 dsh-plugin 包的 `./agent` 子路径过渡；0.7.0 起独立成包。）
 
@@ -96,7 +96,7 @@ DSH 的 profile 由 pnpm 管理（`~/.dsh/profiles/web/` 下有 `pnpm-workspace.
 - **`adt_quickfix`** — ADT quickfix 服务两步合一：evaluate（对象 + 行/列 → 后端提案列表）/ apply（提案 → 替换增量 + 已打补丁源码）。quickfix 服务本身绝不落库——持久化仍走 `adt_object_edit` / `adt_object_write` 的策略/锁链路。真机证据：ZCL_0001_FLIGHT 在 (1,1) 评估出 4 个提案、应用返回 2 个 delta。
 - **`adt_atc_exemption`** — ATC 豁免治理流（豁免是"申请 + 人工审批"）：`findings`（worklist 形态的 markerId/checksum）→ `proposal` / `approvers`（551 个候选）/ `reasons` → `submit`（需 `confirm:true` + justification）。审批本身保持人工决策。
 - **`adt_object_types`** — 创建侧发现：`POST /repository/typestructure` 的权威可创建类型目录（真机 559 个类型，含 name 长度/URI 模板/capabilities）+ 每类型 `*/validation` 创建前校验（真机证据：objtype 需完整 ADT 形式 `PROG/P`、packagename 必填、重名以 HTTP 400 异常回传并转为校验失败结果）。
-- **`adt_gateway_errors`** — SAP Gateway 错误日志（`/gw/errorlog` Atom feed + `errorEntry` 详情：服务信息、异常、错误行源码摘录、调用栈）——`adt_dumps`（ST22）的 OData 对应物。
+- **`adt_log_read`** — 统一只读日志/错误入口（`source:'dump'` ST22 短转储 / `source:'gateway'` SAP Gateway 错误日志：`/gw/errorlog` Atom feed + `errorEntry` 详情——服务信息、异常、错误行源码摘录、调用栈；统一 `{source, mode, count, entries[], detail?}` 返回结构）；原 `adt_dumps` + `adt_gateway_errors` 并入，旧名退役带迁移指针。
 - **`adt_transport_diff`** — 传输请求内容 unified diff（版本 feed 客户端合成，无服务端端点；官方 MCP 同样是合成）：organizer 清单（真机 item 不带 URI，按类型 URI 模板自行解析；RELE 伪条目去重）→ 每对象取"本请求版本 vs 前一版本"内容本地 diff。释放仍非工具。
 - **治理标注** — 每个注册工具的描述尾部带 `[READ-ONLY …]` / `[MUTATING — policy-checked …]` 后缀（`defineTool` 新增 `access` 元数据自动注入，32/37 工具标注；batch/crud/测试执行类按参数而定不标）。
 - 版本 feed 解析容错：`getVersions` 在 `…/source/main/versions` 404 时回退对象根 `…/versions`（DDLS/DCLS 家族，arc-mcp 设计文档证据）。
@@ -205,7 +205,7 @@ dsh plugin --profile web exec abap-adt-preset --force
 
 ## 核心能力
 
-- **代理原生工具**：41 个 `adt_*` 工具，AI 自主编排多步开发流程
+- **代理原生工具**：40 个 `adt_*` 工具，AI 自主编排多步开发流程
 - **RFC bridge 目的地（SAProuter-only 系统）**：目的地 `bridge` 块把 ADT 流量经 `SADT_REST_RFC_ENDPOINT` 走 RFC（open-rfc 纯 JS 进程内桥，无 Python / 无 NW RFC SDK）；激活与调试器在该传输上以 `[TRANSPORT]` 硬失败（结构性无会话），读/搜索/存草稿/检查可用——见 `docs/rfc-bridge-destination-plan.md`
 - **双向治理**：写侧 per-destination 策略（11 开关 + dev/qa/prd profile——prd 硬拒执行/批量写/调试器）；读侧敏感表黑名单（三档目录，deny 零请求拒绝，豁免审计留痕）
 - **ABAP 调试器（零安装）**：`adt_debug` 单工具九动作走标准 ADT REST——断点/监听/单步/栈/变量（写值双重 opt-in）
@@ -216,7 +216,7 @@ dsh plugin --profile web exec abap-adt-preset --force
 - **能力巡检（sweep）**：`adt_selfcheck` 对目的地做只读能力扫描，判定 answered/empty/dead/absent/broken——`dead` = 返回空而独立 oracle（search↔read↔$batch 交叉印证）证明有内容；报告列出全部刻意不巡检的工具（覆盖声明是清单不是空白）
 - **对话式建连接**：`adt_create_destination` / `adt_list_gui_connections` —— 直接说"帮我建 impc 的连接"，代理搜索本机 SAP GUI 连接列表让你挑（或问你要 url/账号），一条对话写好**工作区配置文件** `<工作区>/<宿主配置目录>/destinations.yaml`（目录随宿主声明，DSH 为 `.dsh-abap-adt`）；密码默认存入**宿主凭证存储**（DSH 上即 `~/.dsh/.credentials.yaml`，配置只留引用），下一次调用即生效
 - **冲突安全编辑（OCC）**：`adt_object_read` 默认在本地留对象快照（含服务端内容哈希）；`adt_object_edit` 对**你读到的快照**做确定性匹配，上传前在持锁状态下哈希校验服务端未变——他人改动 → `[CONFLICT]` 显式拒绝而非静默错配；也可直接编辑本地快照文件后用 `edit {sourceFile}` 校验上传（pull→edit→push）
-- **错误分析**：`adt_dumps` 直接读取 ABAP 短转储（ST22，list/detail 一体）做排障闭环
+- **日志/错误分析**：`adt_log_read` 统一读取 ABAP 短转储（`source:'dump'`，ST22）与 SAP Gateway 错误日志（`source:'gateway'`，list/detail 一体）做排障闭环
 - **代码执行**：`adt_execute` 运行可执行程序 / `if_oo_adt_classrun` 类并取回控制台输出
 - **结构化编辑器**：`adt_object_read`（结构化型） / `adt_object_edit`（结构化型） 元数据级读写消息类（MSAG）/域（DOMA）/数据元素（DTEL）/表类型（TTYP）
 - **协议级 $batch**：`adt_batch` 一次 HTTP 往返打包多个 ADT 请求（默认只读 GET 扇出；写部分需显式开关）
@@ -345,7 +345,7 @@ destinations:
 
 ## 测试
 
-共 **461 项**（`pnpm test`，push/PR 的 CI 与发布前都强制跑全量）：协议解析（XML/传输）、客户端 ↔ mock 端到端、权限策略（含读侧黑名单与环境分级 profile）、$batch/执行器/结构化编辑器/转储分析/版本比对/块编辑（含 2063 行真实生产语料回归）/快照冲突控制、abaplint 本地检查、版本 diff、发布门禁、配置分层、**密码分层解析**（明文 > DSH 凭证服务 > 进程环境变量）、**工作区配置层**（叠加合并/默认目的地/权限键/客户端复用/原子写）、**SAP GUI 连接发现**（SAPUILandscape.xml 解析：直连/引用/负载均衡/Include/经典 ini 回退/多词搜索）与 **adt_create_destination 工具流**（GUI 导入/手工创建/覆盖保护/密码入凭证文件或明文回退）、**真实后端 quirk 回归**（`quirks.test.ts`：传输状态码翻译与 400 回退、ATC 过滤回退与 P1–P4 推导、include 位置映射、release 多键回退、**CSRF 预热顺序锁定**——源自 impc-dev/D01 实战反馈）、**方法级读写 + 依赖契约序言 + 能力巡检**（`agent_extras.test.ts`：方法块定位/依赖提取排序/契约抽取的纯函数测试，方法窗口编址、序言"失败依赖可见"纪律、方法手术走 OCC 流水线、`adt_selfcheck` 判定表与 **发布目录计数锁定**——目录数漂移时测试先于文档失败）、**读侧治理与环境分级**（`read_policy.test.ts`：standard 档 KNA1 零请求拒绝、off 档不拦、豁免审计 note、SQL FROM/JOIN 提取）、**调试器全链路**（`debugger.test.ts`：断点→listen 命中→栈→变量→单步→写值→detach 对 mock 走完整循环 + 三档策略门）、**TABL 一步建表 + 文本元素 + co-change**（DDL 生成纯函数、blueSource 流激活验证、三子源解析、共变排序与截断纪律）、**volatile 接线**（`reload.test.ts`：`loader/volatile-update` 提交后原地重建、销毁竞态 D4——排队中的重建不得复活已销毁的注册表）、**DSH 0.2.1 打包契约**（`preset.test.ts`：预设组合对齐 standard、`engines.dsh` 门禁、locale/icon 展示元数据与导出/打包清单、提示词变量白名单——`{{cwd}}` 这类未注册变量会在首轮组装时报错）、**ABAP 工作台**（`dsh-abap-workbench/test/`：session ledger/route JSON/宿主服务与 `/api` 路由装配；`workbench_capture.test.ts`：空服务惰性、edit 前后源码捕获、late-provider 注入、创建/删除无幽灵空行 diff）、**被拒登录熔断与结果未知**（`retry.test.ts` / `client.test.ts`：连续 3 次未恢复的 401 后不再发送、`ping` 重新武装；非幂等请求的 504 / 连接中断 / 超时带 `outcome unknown` 上报且不重放）、**文档 ↔ 目录一致性**（`docs_catalog.test.ts`：tool-reference 逐工具条目、dev-workflow 全员入图、各在用文档的工具数等于注册目录）。
+共 **493 项**（`pnpm test`，push/PR 的 CI 与发布前都强制跑全量）：协议解析（XML/传输）、客户端 ↔ mock 端到端、权限策略（含读侧黑名单与环境分级 profile）、$batch/执行器/结构化编辑器/转储分析/版本比对/块编辑（含 2063 行真实生产语料回归）/快照冲突控制、abaplint 本地检查、版本 diff、发布门禁、配置分层、**密码分层解析**（明文 > DSH 凭证服务 > 进程环境变量）、**工作区配置层**（叠加合并/默认目的地/权限键/客户端复用/原子写）、**SAP GUI 连接发现**（SAPUILandscape.xml 解析：直连/引用/负载均衡/Include/经典 ini 回退/多词搜索）与 **adt_create_destination 工具流**（GUI 导入/手工创建/覆盖保护/密码入凭证文件或明文回退）、**真实后端 quirk 回归**（`quirks.test.ts`：传输状态码翻译与 400 回退、ATC 过滤回退与 P1–P4 推导、include 位置映射、release 多键回退、**CSRF 预热顺序锁定**——源自 impc-dev/D01 实战反馈）、**方法级读写 + 依赖契约序言 + 能力巡检**（`agent_extras.test.ts`：方法块定位/依赖提取排序/契约抽取的纯函数测试，方法窗口编址、序言"失败依赖可见"纪律、方法手术走 OCC 流水线、`adt_selfcheck` 判定表与 **发布目录计数锁定**——目录数漂移时测试先于文档失败）、**读侧治理与环境分级**（`read_policy.test.ts`：standard 档 KNA1 零请求拒绝、off 档不拦、豁免审计 note、SQL FROM/JOIN 提取）、**调试器全链路**（`debugger.test.ts`：断点→listen 命中→栈→变量→单步→写值→detach 对 mock 走完整循环 + 三档策略门）、**TABL 一步建表 + 文本元素 + co-change**（DDL 生成纯函数、blueSource 流激活验证、三子源解析、共变排序与截断纪律）、**volatile 接线**（`reload.test.ts`：`loader/volatile-update` 提交后原地重建、销毁竞态 D4——排队中的重建不得复活已销毁的注册表）、**DSH 0.2.1 打包契约**（`preset.test.ts`：预设组合对齐 standard、`engines.dsh` 门禁、locale/icon 展示元数据与导出/打包清单、提示词变量白名单——`{{cwd}}` 这类未注册变量会在首轮组装时报错）、**ABAP 工作台**（`dsh-abap-workbench/test/`：session ledger/route JSON/宿主服务与 `/api` 路由装配；`workbench_capture.test.ts`：空服务惰性、edit 前后源码捕获、late-provider 注入、创建/删除无幽灵空行 diff）、**被拒登录熔断与结果未知**（`retry.test.ts` / `client.test.ts`：连续 3 次未恢复的 401 后不再发送、`ping` 重新武装；非幂等请求的 504 / 连接中断 / 超时带 `outcome unknown` 上报且不重放）、**文档 ↔ 目录一致性**（`docs_catalog.test.ts`：tool-reference 逐工具条目、dev-workflow 全员入图、各在用文档的工具数等于注册目录）。
 
 ## 路线图（可扩展方向）
 
@@ -359,7 +359,7 @@ destinations:
 - ATC 豁免/基线（exemptions）管理
 - 应用日志（SLG1）/Gateway 错误日志读取工具
 
-> 已落地（早期路线图项）：`adt_where_used`（影响分析）、`adt_data_preview`（CDS/SQL 数据预览，offset/length 行窗口）、`adt_object_versions` / `adt_version_diff`（版本历史与 diff）、`adt_lock_info` / `adt_unlock_all`（锁状态查询与残留锁清理）、`adt_dumps`（ST22 错误分析，list/detail 一体）、`adt_execute`（程序/类执行器）、`adt_object_read`（结构化型） / `adt_object_edit`（结构化型）（DDIC 结构化编辑器）、`adt_batch`（协议级 $batch）。
+> 已落地（早期路线图项）：`adt_where_used`（影响分析）、`adt_data_preview`（CDS/SQL 数据预览，offset/length 行窗口）、`adt_object_versions` / `adt_version_diff`（版本历史与 diff）、`adt_lock_info` / `adt_unlock_all`（锁状态查询与残留锁清理）、`adt_log_read`（ST22 错误分析与网关错误日志统一入口，list/detail 一体）、`adt_execute`（程序/类执行器）、`adt_object_read`（结构化型） / `adt_object_edit`（结构化型）（DDIC 结构化编辑器）、`adt_batch`（协议级 $batch）。
 
 ## 许可证
 

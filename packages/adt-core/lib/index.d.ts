@@ -56,7 +56,13 @@ export declare const CRUD_TO_FS_VERBS: Readonly<Record<string, string>>;
 export declare const REMOVED_C_GROUP_TOOLS: readonly string[];
 export declare const REMOVED_D_GROUP_TOOLS: readonly string[];
 export declare const REMOVED_E_GROUP_TOOLS: readonly string[];
-/** Every name removed by the consolidation batch (C + D + E). */
+/**
+ * Log/error entry unification (docs/log-error-consolidation.md, Phase A):
+ * the former adt_dumps + adt_gateway_errors pair became ONE tool —
+ * `adt_log_read {source:'dump'|'gateway'}` (read-only, zero policy gate).
+ */
+export declare const REMOVED_LOG_GROUP_TOOLS: readonly string[];
+/** Every name removed by the consolidation batches (C + D + E + log-read). */
 export declare const REMOVED_CONSOLIDATED_TOOLS: readonly string[];
 /** Old surface → new surface pointers for the consolidation batch. */
 export declare const CONSOLIDATION_MIGRATION: Readonly<Record<string, string>>;

@@ -2,8 +2,8 @@
  * REAL verification of the official-ADT-MCP absorption wave against a live
  * system (deloitte-kic), through the REAL assembleAdtTools registry:
  *
- *   - adt_gateway_errors  (feed + detail; /gw/errorlog may be absent — that
- *                          is a valid, clearly-reported outcome too)
+ *   - adt_log_read {source:'gateway'} (feed + detail; /gw/errorlog may be
+ *                          absent — that is a valid, clearly-reported outcome too)
  *   - adt_object_types    (creatable-type catalog + creation validation)
  *   - adt_quickfix        (evaluate; apply only when a proposal exists)
  *   - adt_atc_exemption   (findings → proposal → approvers → reasons; submit
@@ -79,19 +79,19 @@ console.log(`target: ${url} client ${client} user ${user}`);
 await step('governance annotations present in descriptions', async () => {
   const annotated = [...tools.values()].filter((t) => /\[(READ-ONLY|MUTATING)/.test(t.description)).length;
   if (annotated < 30) throw new Error(`only ${annotated} tools carry an access annotation`);
-  return `${annotated}/37 tools annotated`;
+  return `${annotated}/${tools.size} tools annotated`;
 });
 
-await soft('adt_gateway_errors: feed', async () => {
-  const feed = await run('adt_gateway_errors', { top: 5 });
-  if (!Array.isArray(feed.errors)) throw new Error('no feed array');
+await soft("adt_log_read {source:'gateway'}: feed", async () => {
+  const feed = await run('adt_log_read', { source: 'gateway', top: 5 });
+  if (!Array.isArray(feed.entries)) throw new Error('no entries array');
   return `${feed.count} entries`;
 });
-await soft('adt_gateway_errors: detail (first entry)', async () => {
-  const feed = await run('adt_gateway_errors', { top: 1 });
-  const first = feed.errors?.[0];
+await soft("adt_log_read {source:'gateway'}: detail (first entry)", async () => {
+  const feed = await run('adt_log_read', { source: 'gateway', top: 1 });
+  const first = feed.entries?.[0];
   if (!first) throw new Error('feed empty — nothing to detail');
-  const detail = await run('adt_gateway_errors', { type: first.type, transactionId: first.transactionId });
+  const detail = await run('adt_log_read', { source: 'gateway', id: first.id });
   return summary(detail.detail);
 });
 

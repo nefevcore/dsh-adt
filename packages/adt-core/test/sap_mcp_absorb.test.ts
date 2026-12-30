@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { AdtRegistry } from '../lib/registry.js';
 import { LockLedger } from '../lib/locks.js';
 import { builtinDefaults } from '../lib/config.js';
-import { gatewayErrorTools } from '../lib/tools/gatewayerrors.js';
+import { logReadTools } from '../lib/tools/logread.js';
 import { quickfixTools, applyQuickfixDeltas } from '../lib/tools/quickfix.js';
 import { atcExemptionTools } from '../lib/tools/atc_exemption.js';
 import { creatableTypeTools } from '../lib/tools/createtypes.js';
@@ -41,7 +41,7 @@ const DEST = { destination: 'demo' };
 function tool(name: string) {
   const deps = { registry, ledger: new LockLedger() };
   const flat = [
-    ...gatewayErrorTools(deps),
+    ...logReadTools(deps),
     ...quickfixTools(deps),
     ...atcExemptionTools(deps),
     ...creatableTypeTools(deps),
@@ -56,21 +56,27 @@ async function run(name: string, args: Record<string, unknown>): Promise<any> {
   return tool(name).execute({ ...DEST, ...args }, exec);
 }
 
-// --- adt_gateway_errors ------------------------------------------------------
+// --- adt_log_read (gateway source; merged adt_gateway_errors) -----------------
 
-test('adt_gateway_errors: feed lists entries, user filter works', async () => {
-  const all = await run('adt_gateway_errors', {});
+test('adt_log_read gateway: feed lists entries, user filter works', async () => {
+  const all = await run('adt_log_read', { source: 'gateway' });
+  assert.equal(all.source, 'gateway');
+  assert.equal(all.mode, 'list');
   assert.equal(all.count, 2);
-  assert.equal(all.errors[0].type, 'ICF');
-  assert.equal(all.errors[0].transactionId, 'A1B2C3D4E5F6G7H8');
+  assert.equal(all.entries[0].id, 'ICF/A1B2C3D4E5F6G7H8');
+  assert.equal(all.entries[0].code, 'ICF');
+  assert.equal(all.entries[0].severity, 'error');
+  assert.equal(all.entries[0].message, 'Metadata request failed');
+  assert.equal(all.entries[0].extra.transactionId, 'A1B2C3D4E5F6G7H8');
 
-  const mine = await run('adt_gateway_errors', { user: 'DEVELOPER' });
+  const mine = await run('adt_log_read', { source: 'gateway', user: 'DEVELOPER' });
   assert.equal(mine.count, 1);
-  assert.equal(mine.errors[0].user, 'DEVELOPER');
+  assert.equal(mine.entries[0].user, 'DEVELOPER');
 });
 
-test('adt_gateway_errors: detail carries service, exceptions, source, call stack', async () => {
-  const detail = await run('adt_gateway_errors', { type: 'ICF', transactionId: 'A1B2C3D4E5F6G7H8' });
+test('adt_log_read gateway: detail carries service, exceptions, source, call stack', async () => {
+  const detail = await run('adt_log_read', { source: 'gateway', id: 'ICF/A1B2C3D4E5F6G7H8' });
+  assert.equal(detail.mode, 'detail');
   const d = detail.detail;
   assert.equal(d.shortText, 'Metadata request failed');
   assert.equal(d.service.serviceName, 'ZDEMO_O2');
@@ -78,8 +84,12 @@ test('adt_gateway_errors: detail carries service, exceptions, source, call stack
   assert.equal(d.errorLine, 2);
   assert.ok(d.sourceLines.some((l: { isError?: boolean }) => l.isError));
   assert.ok(d.callStack.length >= 2);
+  // Legacy type + transactionId aliases address the same detail.
+  const viaAlias = await run('adt_log_read', { source: 'gateway', type: 'ICF', transactionId: 'A1B2C3D4E5F6G7H8' });
+  assert.equal(viaAlias.detail.id, 'ICF/A1B2C3D4E5F6G7H8');
   // One-sided lookup is rejected with a clear error.
-  await assert.rejects(() => run('adt_gateway_errors', { type: 'ICF' }), /BOTH type and transactionId/);
+  await assert.rejects(() => run('adt_log_read', { source: 'gateway', type: 'ICF' }), /BOTH type and transactionId/);
+  await assert.rejects(() => run('adt_log_read', { source: 'gateway', id: 'ICF' }), /<type>\/<transactionId>/);
 });
 
 // --- adt_quickfix --------------------------------------------------------------

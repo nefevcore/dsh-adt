@@ -3,7 +3,7 @@
  * (docs/tool-consolidation-plan.md): drives the NEW tool facades —
  *
  *   - adt_atc_runs  (no displayId = list / displayId = one result)
- *   - adt_dumps     (no dumpId = list / dumpId = detail views)
+ *   - adt_log_read  {source:'dump'} (no id = list / id = detail views)
  *   - adt_transports(no number = list / number = one request)
  *   - adt_object_read {part:'textelements'} (C-group face)
  *   - adt_debug     (policy gate + error paths; no live debugging on a
@@ -100,13 +100,13 @@ await step('adt_atc_runs one-result form (displayId)', async () => {
   return `displayId=${r.displayId}, findings=${(r.findings ?? []).length}, counts=${JSON.stringify(r.counts ?? {})}`;
 });
 
-await step('adt_dumps list form (no dumpId)', async () => {
-  const r = await call('adt_dumps', {});
-  return `count=${r.count ?? (r.dumps ?? []).length}`;
+await step("adt_log_read {source:'dump'} list form (no id)", async () => {
+  const r = await call('adt_log_read', { source: 'dump' });
+  return `count=${r.count ?? (r.entries ?? []).length}`;
 });
-await step('adt_dumps detail form requires dumpId', async () => {
-  const r = await call('adt_dumps', { view: 'summary' });
-  return `parameterless stays a list (count=${r.count ?? (r.dumps ?? []).length}) — dumpId is the detail switch`;
+await step("adt_log_read {source:'dump'} detail form requires id", async () => {
+  const r = await call('adt_log_read', { source: 'dump', view: 'summary' });
+  return `no id stays a list (count=${r.count ?? (r.entries ?? []).length}) — id is the detail switch`;
 });
 
 await step('adt_transports list form (no number)', async () => {
@@ -202,12 +202,12 @@ await step('adt_transports detail form (number from the list)', async () => {
   return `number=${r.number}, items=${(r.items ?? []).length}`;
 });
 // dumps: fetch one dump detail (read-only; ST22 is shared-knowledge on a dev system).
-await step('adt_dumps detail form (dumpId from the list)', async () => {
-  const list = await call('adt_dumps', { top: 5 });
-  const id = (list.dumps ?? [])[0]?.id;
+await step("adt_log_read {source:'dump'} detail form (id from the list)", async () => {
+  const list = await call('adt_log_read', { source: 'dump', top: 5 });
+  const id = (list.entries ?? [])[0]?.id;
   if (!id) return 'no dumps — list form covered above';
-  const r = await call('adt_dumps', { dumpId: id, view: 'summary' });
-  return `id=${r.id ?? id}, view=${r.view}, sections=${(r.sections ?? []).length}`;
+  const r = await call('adt_log_read', { source: 'dump', id, view: 'summary' });
+  return `id=${r.detail?.id ?? id}, view=${r.detail?.view}, sections=${(r.detail?.sections ?? []).length}`;
 });
 
 await registry.dispose();

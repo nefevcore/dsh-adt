@@ -4,7 +4,7 @@ import { AdtRegistry } from '../lib/registry.js';
 import { LockLedger } from '../lib/locks.js';
 import { builtinDefaults } from '../lib/config.js';
 import { AdtPolicyError } from '../lib/policy.js';
-import { dumpTools } from '../lib/tools/dumps.js';
+import { logReadTools } from '../lib/tools/logread.js';
 import { executeTools } from '../lib/tools/execute.js';
 import { structureTools } from '../lib/tools/structure.js';
 import { batchTools } from '../lib/tools/batch.js';
@@ -75,7 +75,7 @@ function tools(deps = { registry, ledger: new LockLedger() }, ctx: Context = fak
   const flat = [
     ...readTools(deps, ctx),
     ...writeTools(deps, ctx),
-    ...dumpTools(deps),
+    ...logReadTools(deps),
     ...executeTools(deps),
     ...structureTools(deps),
     ...batchTools(deps, ctx),
@@ -89,15 +89,41 @@ function tools(deps = { registry, ledger: new LockLedger() }, ctx: Context = fak
   return new Map(flat.map((t) => [t.name, t]));
 }
 
-test('adt_dumps: error analysis against the mock (list + detail, D-group)', async () => {
+test('adt_log_read: error analysis against the mock (source dump, list + detail)', async () => {
   const by = tools();
-  const list = await by.get('adt_dumps')!.execute({ user: 'DEMO' }, exec);
+  const list = await by.get('adt_log_read')!.execute({ source: 'dump', user: 'DEMO' }, exec);
+  assert.equal(list.source, 'dump');
+  assert.equal(list.mode, 'list');
   assert.equal(list.count, 1);
-  assert.equal(list.dumps[0]!.title, 'UNCAUGHT_EXCEPTION');
+  assert.equal(list.entries[0]!.message, 'UNCAUGHT_EXCEPTION');
+  assert.equal(list.entries[0]!.source, 'dump');
+  assert.equal(list.entries[0]!.severity, 'error');
+  assert.equal((list.entries[0]!.extra as Record<string, unknown>).title, 'UNCAUGHT_EXCEPTION');
 
-  const detail = await by.get('adt_dumps')!.execute({ dumpId: list.dumps[0]!.id, view: 'formatted' }, exec);
-  assert.equal(detail.view, 'formatted');
-  assert.match(detail.raw!, /Runtime Errors: UNCAUGHT_EXCEPTION/);
+  const detail = await by.get('adt_log_read')!.execute({ source: 'dump', id: list.entries[0]!.id, view: 'formatted' }, exec);
+  assert.equal(detail.mode, 'detail');
+  assert.equal(detail.count, 1);
+  assert.equal(detail.detail.view, 'formatted');
+  assert.match(detail.detail.raw as string, /Runtime Errors: UNCAUGHT_EXCEPTION/);
+
+  // Migration alias `dumpId` still addresses the same dump detail.
+  const alias = await by.get('adt_log_read')!.execute({ source: 'dump', dumpId: list.entries[0]!.id, view: 'summary' }, exec);
+  assert.equal(alias.mode, 'detail');
+  assert.equal(alias.detail.view, 'summary');
+});
+
+test('adt_log_read: severity/object notes and top clamp stay honest', async () => {
+  const by = tools();
+  const warned = await by.get('adt_log_read')!.execute({ source: 'dump', severity: 'warning' }, exec);
+  assert.match(String(warned.note), /only contains 'error'/);
+  const objMiss = await by.get('adt_log_read')!.execute({ source: 'dump', object: 'NO_SUCH_OBJECT' }, exec);
+  assert.equal(objMiss.count, 0);
+  assert.match(String(objMiss.note), /client-side/);
+  // top is clamped (and the clamp is reported in note).
+  const clamped = await by.get('adt_log_read')!.execute({ source: 'dump', top: 5000 }, exec);
+  assert.match(String(clamped.note), /clamp/i);
+  // Required source is enforced by the parameter schema.
+  await assert.rejects(() => by.get('adt_log_read')!.execute({}, exec));
 });
 
 test('adt_execute: runs programs and classrun classes; policy kill switch works', async () => {

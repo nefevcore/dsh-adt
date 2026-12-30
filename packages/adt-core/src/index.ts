@@ -61,8 +61,7 @@ import { lockTools } from './tools/lock.js';
 import { versionTools } from './tools/versions.js';
 import { gateTools } from './tools/gate.js';
 import { policyTools } from './tools/policy.js';
-import { dumpTools } from './tools/dumps.js';
-import { gatewayErrorTools } from './tools/gatewayerrors.js';
+import { logReadTools } from './tools/logread.js';
 import { executeTools } from './tools/execute.js';
 import { structureTools } from './tools/structure.js';
 import { destinationTools } from './tools/destinations.js';
@@ -127,11 +126,22 @@ export const REMOVED_E_GROUP_TOOLS: readonly string[] = [
   'adt_debug_set_variable',
 ];
 
-/** Every name removed by the consolidation batch (C + D + E). */
+/**
+ * Log/error entry unification (docs/log-error-consolidation.md, Phase A):
+ * the former adt_dumps + adt_gateway_errors pair became ONE tool —
+ * `adt_log_read {source:'dump'|'gateway'}` (read-only, zero policy gate).
+ */
+export const REMOVED_LOG_GROUP_TOOLS: readonly string[] = [
+  'adt_dumps',
+  'adt_gateway_errors',
+];
+
+/** Every name removed by the consolidation batches (C + D + E + log-read). */
 export const REMOVED_CONSOLIDATED_TOOLS: readonly string[] = [
   ...REMOVED_C_GROUP_TOOLS,
   ...REMOVED_D_GROUP_TOOLS,
   ...REMOVED_E_GROUP_TOOLS,
+  ...REMOVED_LOG_GROUP_TOOLS,
 ];
 
 /** Old surface → new surface pointers for the consolidation batch. */
@@ -139,8 +149,10 @@ export const CONSOLIDATION_MIGRATION: Readonly<Record<string, string>> = {
   adt_read_textelements: "adt_object_read {type:'PROG', name, part:'textelements'}",
   adt_list_atc_runs: 'adt_atc_runs {createdBy?, ageMin?, …}',
   adt_get_atc_result: 'adt_atc_runs {displayId}',
-  adt_list_dumps: 'adt_dumps {user?, from?, to?, top?, skip?}',
-  adt_get_dump: 'adt_dumps {dumpId, view?}',
+  adt_list_dumps: "adt_log_read {source:'dump', user?, from?, to?, top?, skip?}",
+  adt_get_dump: "adt_log_read {source:'dump', id, view?}",
+  adt_dumps: "adt_log_read {source:'dump', user?, from?, to?, top?, skip?} (or {source:'dump', id, view?})",
+  adt_gateway_errors: "adt_log_read {source:'gateway', user?, from?, to?, top?, skip?} (or {source:'gateway', id:'<type>/<transactionId>'})",
   adt_list_transports: 'adt_transports {allUsers?, status?}',
   adt_get_transport: 'adt_transports {number}',
   adt_debug_session: "adt_debug {action:'listen'|'status'|'detach'}",
@@ -191,8 +203,7 @@ export function assembleAdtTools(deps: ToolDeps, host: ToolHost): import('./tool
     ...versionTools(deps),
     ...gateTools(deps),
     ...policyTools(deps),
-    ...dumpTools(deps),
-    ...gatewayErrorTools(deps),
+    ...logReadTools(deps),
     ...executeTools(deps),
     ...selfcheckTools(deps),
     ...debuggerTools(deps),

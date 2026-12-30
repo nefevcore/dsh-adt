@@ -180,12 +180,16 @@ Two workflow rules separate reviewable changes from drive-by edits:
 
 ## Error analysis loop
 
-`adt_execute` (console output) → `adt_dumps` (ST22: list without `dumpId`,
-detail with it — header, stack, termination point) → read the failing object
-(method-level + context) → fix → `adt_check` → `adt_run_unit_tests` → gate.
-For OData/ICF failures with NO dump, check `adt_gateway_errors` (the
-`/gw/errorlog` feed — list without `type`+`transactionId`, full detail with
-both: service info, exceptions, source excerpt, call stack).
+`adt_execute` (console output) → `adt_log_read {source:"dump"}` (ST22: list
+without `id`, detail with it — header, stack, termination point) → read the
+failing object (method-level + context) → fix → `adt_check` →
+`adt_run_unit_tests` → gate.
+For OData/ICF failures with NO dump, use `adt_log_read {source:"gateway"}`
+(the `/gw/errorlog` feed — list without `id`, full detail with `id`
+`'<type>/<transactionId>'` or BOTH `type` and `transactionId`: service info,
+exceptions, source excerpt, call stack). Both sources share one return shape
+`{source, mode, count, note?, entries[], detail?}` — a unified log / error
+entry point (trace / SQLM sources are planned).
 
 ## Live debugging (when reading is not enough)
 

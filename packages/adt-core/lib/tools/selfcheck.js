@@ -31,7 +31,8 @@ const COVERED_TOOLS = new Set([
     'adt_where_used',
     'adt_object_versions',
     // D-group consolidation: the former list/get pairs are one tool now.
-    'adt_dumps',
+    // Log/error union: adt_dumps + adt_gateway_errors became adt_log_read.
+    'adt_log_read',
     'adt_transports',
     'adt_system_info',
     'adt_ping',
@@ -57,7 +58,6 @@ export const UNPROBED_TOOLS = [
     'adt_debug',
     'adt_execute',
     'adt_export_objects',
-    'adt_gateway_errors',
     'adt_list_destinations',
     'adt_list_gui_connections',
     'adt_local_check',
@@ -313,8 +313,8 @@ export function selfcheckTools(deps) {
             pushObj('where-used', 'adt_where_used', whereUsedCap);
             pushObj('version feed', 'adt_object_versions', versionsCap);
             pushObj('active version read', 'adt_object_read', activeCap);
-            push('dump feed', 'adt_dumps', dumpsCap);
-            push('dump detail', 'adt_dumps', dumpDetailCap);
+            push('dump feed', 'adt_log_read', dumpsCap);
+            push('dump detail', 'adt_log_read', dumpDetailCap);
             push('transport feed', 'adt_transports', transportsCap);
             push('connectivity ping', 'adt_ping', pingCap);
             push('system info', 'adt_system_info', systemCap, pingCap.kind === 'ok' && systemCap.kind === 'error');
