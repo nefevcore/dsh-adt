@@ -1,6 +1,6 @@
 # adt_* 工具清单 — 入参 / 返回参考
 
-> 覆盖 `@nefevcore/abap-adt-dsh-plugin` 当前注册的全部 **38 个工具**（0.14.0 吸纳 SAP 官方 ADT MCP 工具面后新增 5 个：`adt_object_types` / `adt_quickfix` / `adt_atc_exemption` / `adt_gateway_errors` / `adt_transport_diff`；`adt_release_transport` 已按评审意见移除：释放传输是人工决策，协议客户端能力保留但不暴露给 Agent；`adt_batch_checks` 已由协议级 `adt_batch` + `adt_release_gate` 取代；0.9.0 精简批次：9 个 CRUD 工具并入 `adt_object_*` 四件套，`adt_push_object` 并入 edit 的 `sourceFile`，文本元素读取并入 read 的 `part`，list/get 三对与调试器五件套各并为单工具——见 `docs/tool-consolidation-plan.md`；2026-12-30 日志统一入口批次：`adt_dumps` + `adt_gateway_errors` 并入 `adt_log_read {source:'dump'|'gateway'}`，旧名退役进 `REMOVED_LOG_GROUP_TOOLS` + `CONSOLIDATION_MIGRATION`——见 `docs/log-error-consolidation.md`）。
+> 覆盖 `@nefevcore/abap-adt-dsh-plugin` 当前注册的全部 **37 个工具**（0.14.0 吸纳 SAP 官方 ADT MCP 工具面后新增 5 个：`adt_object_types` / `adt_quickfix` / `adt_atc_exemption` / `adt_gateway_errors` / `adt_transport_diff`；`adt_release_transport` 已按评审意见移除：释放传输是人工决策，协议客户端能力保留但不暴露给 Agent；`adt_batch_checks` 已由协议级 `adt_batch` + `adt_release_gate` 取代；0.9.0 精简批次：9 个 CRUD 工具并入 `adt_object_*` 四件套，`adt_push_object` 并入 edit 的 `sourceFile`，文本元素读取并入 read 的 `part`，list/get 三对与调试器五件套各并为单工具——见 `docs/tool-consolidation-plan.md`；2026-12-30 日志统一入口批次：`adt_dumps` + `adt_gateway_errors` 并入 `adt_log_read {source:'dump'|'gateway'}`，旧名退役进 `REMOVED_LOG_GROUP_TOOLS` + `CONSOLIDATION_MIGRATION`——见 `docs/log-error-consolidation.md`）。
 > 标记约定：🛡 = 经过**目标目的地**的权限策略校验；⏱ = 自定义超时；🔒 = 声明 `isConcurrencySafe`（可并发/只读）。
 > 通用参数 `destination`（string，可省略 = 默认目的地）适用于除 `adt_local_check` / `adt_permissions` / `adt_list_destinations` / `adt_list_gui_connections` / `adt_create_destination` 外的所有工具，下表不再重复。
 > 通用对象引用三元组：`objectUri`（精确 URI，优先）/ `name` / `type`（短码或 ADT 形式，如 CLAS 或 CLAS/OC）。
@@ -150,22 +150,24 @@ ATC 豁免治理流——**豁免是「申请 + 人工审批」**，审批本身
 - **入参**：`action`*（findings / proposal / approvers / reasons / submit）；`runId`；`markerId`；`approver`；`reason`；`justification`；`notify`（never / on_rejection / always）；`confirm`。
 - **返回**：`action`；findings 形 `findings[] { markerId, checksum, checkId, checkTitle, priority, objectName, objectType, message }`；proposal 形 `proposal { finding{}, package?, approver?, reason?, restriction? { thisFindingEnabled, rangeOfFindingsEnabled, restrictByObject, restrictByPackage, restrictByCheck } }`；`approvers[] { name, title? }`；`reasons[] { id, title, justificationMandatory }`；submit 形 `submitted, severity?, message?`。
 - **治理**：与「建传输请求」同一层级——与用户就说明文字达成一致后再提交。
-## 6. 传输与版本（4）
+## 6. 传输与版本（3）
 
 > **已移除 `adt_release_transport`**：释放传输不可逆且需要人工判断（导入顺序/窗口/缓冲区状态），Agent 应把一切准备到「可释放的请求」，最后一步留给人。协议客户端 `releaseTransport()` 保留。
+> **已合并（C3，`docs/toolset-consolidation.md`）**：原 `adt_transport_diff`（请求内容 unified diff）已并入 `adt_transports {number, diff:true, objects?, context?}`；旧名退役（`REMOVED_TOOLSET_CONSOLIDATION_TOOLS` + `CONSOLIDATION_MIGRATION`）。
 
 ### adt_object_versions 🔒
 对象版本历史（Atom feed），每版本带其落入的传输号/任务。
 - **入参**：对象三元组。
 - **返回**：`objectUri, versions[] { versionId, author?, updatedAt?, title?, transportRequest?, transportDescription? }`。
 
-### adt_transports 🔒（D 组合并：list + detail 一体）
-传输请求（CTO, Transport Organizer / SE10 / SE09）。**单工具两形**：**无 `number`** = 当前用户的请求列表（number、status、category、owner、可含 items）；**带 `number`** = 该请求详情（含条目清单）。
-- **入参**：`number`（给出 = 详情形，如 S4HK900001）；list 形：`allUsers`（默认 false）、`status`（默认 all；`modifiable`=未释放（别名 D）/ `released`（别名 R/L）/ 其他值透传后端）。
-- **返回**：list 形 `transports[] { number, description, status, category, owner, system, client, modifiable, target?, items?[] }`；detail 形 `number, requestedNumber?（请求的是任务号且被解析到父请求时）, note?（任务→父请求映射提示）, description, status, category, owner, system, client, modifiable, items[] { name, type, action, description? }`。
+### adt_transports 🔒（D 组合并：list + detail 一体；C3 增 diff 形）
+传输请求（CTO, Transport Organizer / SE10 / SE09）。**单工具三形**：**无 `number`** = 当前用户的请求列表（number、status、category、owner、可含 items）；**带 `number`** = 该请求详情（含条目清单）；**带 `number` + `diff:true`** = 请求**内容**的 unified diff（人工释放决策前的评审材料：对请求里每个对象取版本历史，选出「存入本请求的版本」与其前一版本，取两版源码在客户端本地 diff——**无服务端 diff 端点**，SAP 官方 ADT MCP 同样是合成；DDIC 非源码对象列为已变更但无文本 diff）。
+- **入参**：`number`（给出 = 详情形，如 S4HK900001；任务号解析到父请求并 note 说明）；diff 形：`diff:true`、`objects?`（对象名白名单，不区分大小写）、`context?`（diff 上下文行数，默认 3，钳 0–10）；list 形：`allUsers`（默认 false）、`status`（默认 all；`modifiable`=未释放（别名 D）/ `released`（别名 R/L）/ 其他值透传后端）。
+- **返回**：list 形 `transports[] { number, description, status, category, owner, system, client, modifiable, target?, items?[] }`；detail 形 `number, requestedNumber?（请求的是任务号且被解析到父请求时）, note?（任务→父请求映射提示）, description, status, category, owner, system, client, modifiable, items[] { name, type, action, description? }`；diff 形 `number, objectCount, diffed, results[] { name, type?, status（diffed | changed-no-source | no-versions | no-version-in-request | skipped | error）, added?, removed?, diff?, note? }, note?`。
 - **状态过滤**（impc-dev 实战）：语义词**先翻译成后端字母码**（`modifiable`→`D`、`released`→`R`）再发（原样透传会匹配 0 行）；后端 400 拒绝 `status` 参数时自动去参重试 + 客户端侧过滤兜底。结论前仍建议与 detail 形 / `adt_object_versions` 交叉验证。
 - **任务号语义**（impc-dev 实战）：版本历史（adt_object_versions）记录的是**任务级**号码；传任务号查询时真实 CTO 后端返回**父请求**——比对返回的 `number` 与所传号码，后续操作用父号。
-- **策略**：仅受 enableTransports（传输族开关）约束——两分支都只读，请求号本身不受 allowedTransports 管控。
+- **合成细节（diff 形，deloitte-kic 实测）**：真实 CTO 后端的条目不带对象 URI——按类型的 URI 模板自行解析；跨任务重复的对象与 `RELE` 释放说明伪条目去重/跳过。
+- **策略**：list/detail 形仅受 enableTransports（传输族开关）约束——只读，请求号本身不受 allowedTransports 管控；**diff 形额外受 `allowedTransports` 白名单约束**（保留原 `adt_transport_diff` 的两道断言）。
 
 ### adt_version_diff 🔒
 两版本对比。**默认 = saved vs active**——saved 是当前源码（存在 inactive 版时即 inactive），active 是最后一次激活的版本（`?version=active`）：**恰好是「已保存但尚未激活」的改动**，写后/激活后复核残余非激活对象（含 PROG 的 include）就用它。**只返回 unified diff + 标签 + 版本列表，不携带两侧全文**（上下文经济）。
@@ -173,12 +175,6 @@ ATC 豁免治理流——**豁免是「申请 + 人工审批」**，审批本身
 - **返回**：`objectUri, identical, pendingChanges?（仅默认比对时：true = 有未激活改动）, fromLabel, toLabel, diff, versions[]`。
 - **修正记录**：旧版默认取版本 feed 的第一条当作「最新版」并误把普通读取当 active——真实后端 feed 顺序不保证、有 inactive 版时普通读取返回 saved,导致比对双方都不对（如取到最老的 00000 且恒报 identical）。现两侧语义显式化。
 
-### adt_transport_diff 🔒
-传输请求**内容**的 unified diff——人工释放决策前的评审材料。对请求里每个对象：取版本历史，选出「存入本请求的版本」与其前一版本，取两版源码在客户端本地 diff（**无服务端 diff 端点**，SAP 官方 ADT MCP 同样是合成）。只读；释放仍是人工决策。DDIC 非源码对象（DOMA/DTEL/TABL 元数据、包）无纯源码——列为已变更但无文本 diff。
-- **入参**：`number`*（请求号或任务号——任务号解析到父请求并 note 说明）；`objects`（可选对象名白名单，不区分大小写）；`context`（diff 上下文行数，默认 3，钳 0–10）。
-- **返回**：`number, objectCount, diffed, results[] { name, type?, status（diffed | changed-no-source | no-versions | no-version-in-request | skipped | error）, added?, removed?, diff?, note? }, note?`。
-- **合成细节**（deloitte-kic 实测）：真实 CTO 后端的条目不带对象 URI——按类型的 URI 模板自行解析；跨任务重复的对象与 `RELE` 释放说明伪条目去重/跳过。
-- **策略**：enableTransports 开关 + `allowedTransports` 白名单。
 ## 7. 锁（2）
 
 ### adt_lock_info 🔒

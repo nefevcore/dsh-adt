@@ -8,6 +8,7 @@ import { quickfixTools, applyQuickfixDeltas } from '../lib/tools/quickfix.js';
 import { atcExemptionTools } from '../lib/tools/atc_exemption.js';
 import { creatableTypeTools } from '../lib/tools/createtypes.js';
 import { transportTools } from '../lib/tools/transports.js';
+import { AdtPolicyError } from '../lib/policy.js';
 import type { Context } from '@deepseek-ai/cordis';
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -186,10 +187,10 @@ test('adt_atc_exemption: submit demands confirm + justification, then succeeds',
   assert.equal(submitted.severity, 'S');
 });
 
-// --- adt_transport_diff ----------------------------------------------------------
+// --- adt_transports {number, diff:true} (C3; merged adt_transport_diff) ---------
 
-test('adt_transport_diff: diffs the versions recorded under the request', async () => {
-  const result = await run('adt_transport_diff', { number: 'S4HK900001' });
+test('adt_transports diff: diffs the versions recorded under the request', async () => {
+  const result = await run('adt_transports', { number: 'S4HK900001', diff: true });
   assert.equal(result.number, 'S4HK900001');
   assert.ok(result.objectCount >= 1);
   // Every diffed object: current version (00001, in this request) vs the
@@ -203,9 +204,37 @@ test('adt_transport_diff: diffs the versions recorded under the request', async 
   assert.match(first.diff, /^-.*mock version 00000/m);
 });
 
-test('adt_transport_diff: object allowlist narrows the sweep', async () => {
-  const all = await run('adt_transport_diff', { number: 'S4HK900001' });
-  const some = await run('adt_transport_diff', { number: 'S4HK900001', objects: [all.results[0].name] });
+test('adt_transports diff: object allowlist narrows the sweep', async () => {
+  const all = await run('adt_transports', { number: 'S4HK900001', diff: true });
+  const some = await run('adt_transports', { number: 'S4HK900001', diff: true, objects: [all.results[0].name] });
   assert.equal(some.objectCount, 1);
   assert.equal(some.results[0].name, all.results[0].name);
+});
+
+test('adt_transports: detail form stays without diff; diff keeps the allowedTransports gate', async () => {
+  const detail = await run('adt_transports', { number: 'S4HK900001' });
+  assert.equal(detail.number, 'S4HK900001');
+  assert.ok(Array.isArray(detail.items));
+  assert.equal(detail.results, undefined);
+
+  // The diff branch must keep the allowedTransports whitelist assertion.
+  const picky = await AdtRegistry.create({
+    ...builtinDefaults(),
+    demo: true,
+    demoPort: 0,
+    allowedTransports: 'S4HK900002',
+  });
+  try {
+    const deps = { registry: picky, ledger: new LockLedger() };
+    const transportsTool = transportTools(deps).find((t) => t.name === 'adt_transports')!;
+    await assert.rejects(
+      () => transportsTool.execute({ ...DEST, number: 'S4HK900001', diff: true }, exec),
+      (error: unknown) => error instanceof AdtPolicyError && error.rule === 'allowedTransports',
+    );
+    // The detail form itself is not policed by allowedTransports (read-only).
+    const allowed = await transportsTool.execute({ ...DEST, number: 'S4HK900001' }, exec);
+    assert.equal((allowed as { number: string }).number, 'S4HK900001');
+  } finally {
+    await picky.dispose();
+  }
 });

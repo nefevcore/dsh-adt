@@ -70,7 +70,6 @@ export const UNPROBED_TOOLS = [
     'adt_run_atc',
     'adt_run_unit_tests',
     'adt_selfcheck',
-    'adt_transport_diff',
     'adt_unlock_all',
     'adt_version_diff',
 ];

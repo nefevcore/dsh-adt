@@ -127,11 +127,13 @@ export const REMOVED_LOG_GROUP_TOOLS = [
 /**
  * Toolset-consolidation batch (docs/toolset-consolidation.md, recommended
  * tier C1–C3): small same-fact tools fold into existing aggregate faces —
- * element info → adt_object_read {part:'elementInfo'}.
+ * element info → adt_object_read {part:'elementInfo'}, pretty printer →
+ * adt_object_read {part:'formatted'}, transport diff → adt_transports {number, diff:true}.
  */
 export const REMOVED_TOOLSET_CONSOLIDATION_TOOLS = [
     'adt_element_info',
     'adt_format',
+    'adt_transport_diff',
 ];
 /** Every name removed by the consolidation batches (C + D + E + log-read + toolset C). */
 export const REMOVED_CONSOLIDATED_TOOLS = [
@@ -152,6 +154,7 @@ export const CONSOLIDATION_MIGRATION = {
     adt_gateway_errors: "adt_log_read {source:'gateway', user?, from?, to?, top?, skip?} (or {source:'gateway', id:'<type>/<transactionId>'})",
     adt_element_info: "adt_object_read {part:'elementInfo', type?, name?, line, column, fullName?, source?}",
     adt_format: "adt_object_read {part:'formatted', source?} (object form: type + name)",
+    adt_transport_diff: 'adt_transports {number, diff:true, objects?, context?}',
     adt_list_transports: 'adt_transports {allUsers?, status?}',
     adt_get_transport: 'adt_transports {number}',
     adt_debug_session: "adt_debug {action:'listen'|'status'|'detach'}",

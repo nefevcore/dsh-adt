@@ -174,9 +174,10 @@ Two workflow rules separate reviewable changes from drive-by edits:
   creatable-type catalog (labels, name lengths, capabilities), and — with
   `name`+`type` — the server-side creation VALIDATION (dry-run before
   `adt_object_write`).
-- `adt_transport_diff` — unified diff of what a request CHANGED (version
-  feed synthesis; there is no server-side diff endpoint): the review
-  material before the human release decision.
+- `adt_transports {number, diff:true}` — unified diff of what a request
+  CHANGED (version feed synthesis; there is no server-side diff endpoint):
+  the review material before the human release decision. `objects` narrows
+  the sweep, `context` sets diff context lines.
 
 ## Error analysis loop
 

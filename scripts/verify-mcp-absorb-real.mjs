@@ -9,7 +9,7 @@
  *   - adt_atc_exemption   (findings → proposal → approvers → reasons; submit
  *                          is NOT exercised against a real system — an
  *                          exemption request is visible to humans)
- *   - adt_transport_diff  (a real open request with saved versions)
+ *   - adt_transports {number, diff:true} (a real open request with saved versions)
  *
  * Usage: node scripts/verify-mcp-absorb-real.mjs https://180.167.68.213:44304 100 168013 <pwd> [EN]
  */
@@ -164,7 +164,7 @@ await soft('adt_atc_exemption: proposal prefill for one markerId', async () => {
   return summary(proposal.proposal);
 });
 
-await soft('adt_transport_diff: a request with items (open first, released fallback)', async () => {
+await soft('adt_transports diff: a request with items (open first, released fallback)', async () => {
   const open = await run('adt_transports', { status: 'modifiable' });
   const released = (open.transports?.length ?? 0) === 0 || !open.transports.some((t) => (t.items ?? []).length > 0)
     ? await run('adt_transports', { status: 'released' })
@@ -173,7 +173,7 @@ await soft('adt_transport_diff: a request with items (open first, released fallb
   const pool = [...(open.transports ?? []), ...((released?.transports ?? [])), ...((allUsers?.transports ?? []))];
   const candidate = pool.find((t) => (t.items ?? []).length > 0);
   if (!candidate) throw new Error('no request with items');
-  const diff = await run('adt_transport_diff', { number: candidate.number, context: 2 });
+  const diff = await run('adt_transports', { number: candidate.number, diff: true, context: 2 });
   const statuses = diff.results.map((r) => r.status).join(', ');
   const first = diff.results.find((r) => r.diff);
   return `${candidate.number}: ${diff.objectCount} objects (${statuses})${first ? `, first diff +${first.added}/-${first.removed}` : ''}`;
