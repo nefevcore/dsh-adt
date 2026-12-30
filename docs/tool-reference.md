@@ -1,6 +1,6 @@
 # adt_* 工具清单 — 入参 / 返回参考
 
-> 覆盖 `@nefevcore/abap-adt-dsh-plugin` 当前注册的全部 **37 个工具**（0.14.0 吸纳 SAP 官方 ADT MCP 工具面后新增 5 个：`adt_object_types` / `adt_quickfix` / `adt_atc_exemption` / `adt_gateway_errors` / `adt_transport_diff`；`adt_release_transport` 已按评审意见移除：释放传输是人工决策，协议客户端能力保留但不暴露给 Agent；`adt_batch_checks` 已由协议级 `adt_batch` + `adt_release_gate` 取代；0.9.0 精简批次：9 个 CRUD 工具并入 `adt_object_*` 四件套，`adt_push_object` 并入 edit 的 `sourceFile`，文本元素读取并入 read 的 `part`，list/get 三对与调试器五件套各并为单工具——见 `docs/tool-consolidation-plan.md`）。
+> 覆盖 `@nefevcore/abap-adt-dsh-plugin` 当前注册的全部 **41 个工具**（0.14.0 吸纳 SAP 官方 ADT MCP 工具面后新增 5 个：`adt_object_types` / `adt_quickfix` / `adt_atc_exemption` / `adt_gateway_errors` / `adt_transport_diff`；`adt_release_transport` 已按评审意见移除：释放传输是人工决策，协议客户端能力保留但不暴露给 Agent；`adt_batch_checks` 已由协议级 `adt_batch` + `adt_release_gate` 取代；0.9.0 精简批次：9 个 CRUD 工具并入 `adt_object_*` 四件套，`adt_push_object` 并入 edit 的 `sourceFile`，文本元素读取并入 read 的 `part`，list/get 三对与调试器五件套各并为单工具——见 `docs/tool-consolidation-plan.md`）。
 > 标记约定：🛡 = 经过**目标目的地**的权限策略校验；⏱ = 自定义超时；🔒 = 声明 `isConcurrencySafe`（可并发/只读）。
 > 通用参数 `destination`（string，可省略 = 默认目的地）适用于除 `adt_local_check` / `adt_permissions` / `adt_list_destinations` / `adt_list_gui_connections` / `adt_create_destination` 外的所有工具，下表不再重复。
 > 通用对象引用三元组：`objectUri`（精确 URI，优先）/ `name` / `type`（短码或 ADT 形式，如 CLAS 或 CLAS/OC）。
@@ -305,6 +305,33 @@ ABAP 代码在线调试闭环，**一个工具九个 action**。先 `setBreakpoi
 | DRAS..DTEB（S/4 2023 长尾） | P4 | P4 | P4 | P4 | source | ddic | P4 |
 
 **真实验证状态**（docs/ddic-fsops-matrix-plan.md 头部验证表）：deloitte-kic 与 impc-dev 上 13 类型全链实证通过；impc-test 为不可更改客户端（write 按画像降级）。P# 未落地格调用即按矩阵文案拒绝。
+## 12. B0 只读补全（4）— abap-atlas 差距表第一批
+
+> 2026-12-30 新增（B0，纯 ADT、只读、零策略门）：`adt_keyword_doc` / `adt_element_info` / `adt_format` / `adt_call`。均已在 deloitte-kic（S4C）真机实测。
+
+### adt_keyword_doc 🔒
+版本内语言文档（C9）：查 ABAP 关键字/语句帮助（默认家族 `abap`）以及 CDS/DCL 家族（`dcl`/`ddl`/`ddla`/`ddlx`/`dras`）。
+- **入参**：`query`（必填）、`family`（默认 abap）、`topic`（读上一条列出的条目）、`language`、`destination`。
+- **返回**：`family, query, topic?, title?, text, truncated?`（HTML 去标签后的纯文本 + 标题）。
+- **备注**：7.5x 的 dcl/ddl 家族可能 405（服务未激活），错误如实给出。
+
+### adt_element_info 🔒
+元素信息（D6，编辑器 hover/F2）：**位置形式** `type`+`name`（或 `objectUri`）+ 1-based `line`/`column`（可选 `source` 分析未保存文本）；**全名形式** `fullName`（如 `SFLIGHT.CARRID`，新后端支持）。
+- **入参**：`type, name, objectUri?`, `line, column, source?`, `fullName?`, `destination`。
+- **返回**：`mode(position|fullName), name?, elementType?, properties{}, empty, note?`。位置什么都描述不了时 `empty: true`（判决，非失败）。
+- **协议**：POST `/sap/bc/adt/abapsource/codecompletion/elementinfo?uri=<uri>#start=<line>,<column>`，body 为源码；按全名用 `?fullname=`。
+
+### adt_format 🔒
+服务端 ABAP 美化器（I7），**只读**（只返回格式化文本，不写回；写回用 `adt_object_edit`）。
+- **入参**：`source`（格式化手中文本）或 `type`+`name`（读对象 ACTIVE 源码）；`destination`。
+- **返回**：`via(source|object), name?, changed, inputLines, outputLines, source`。
+- **协议**：POST `/sap/bc/adt/abapsource/prettyprinter`，`text/plain`。
+
+### adt_call 🔒
+任意只读 GET 逃生口（A4）：调 `/sap/bc/adt/` 下尚无专用工具的 GET 资源；只允许 GET（不可能经此写入）；`datapreview` 与 `$batch` 路径被拒绝（走 `adt_data_preview` / `adt_batch`）。
+- **入参**：`path`（必填，以 `/sap/bc/adt/` 开头，可带查询串）、`accept?`、`maxBytes?`（默认 50000，钳 1000–500000）、`destination`。
+- **返回**：`path, status, contentType?, bytes, truncated, body`。
+
 ## 附：权限策略的 per-destination 语义
 
 十一个开关（enableTransports / allowedTransports / allowTransportableEdits / allowedPackages / allowExecution / allowBatchWrites / **blockedTablesProfile / blockedTables / allowedTables** / **allowDebugger / allowDebugVariables**）+ 目的地级 **profile（dev|qa|prd）**：

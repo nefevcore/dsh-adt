@@ -1,6 +1,8 @@
 import { defineTool } from '../tooldef.js';
 import { sessionCwd, DESTINATION_PARAM, OBJECTS_PARAM, assertExplicitTransport, assertObjectEditable, assertTransportCanActivate, destinationOf, requireObjectList, trimmedArgStr, text, } from './common.js';
 import { resolveObjects, typeLabel } from '../resolve.js';
+/** OBJECTS_PARAM without the `required: true` marker (inactive-list mode). */
+const { required: _requiredObjects, ...OPTIONAL_OBJECTS_OBJECT } = OBJECTS_PARAM.objects;
 export function lifecycleTools(deps) {
     const { registry } = deps;
     const activationOutput = {
@@ -36,6 +38,20 @@ export function lifecycleTools(deps) {
                         },
                     },
                 },
+                inactive: {
+                    type: 'array',
+                    description: 'Inactive-list mode (no `objects`): saved-but-inactive objects of the session/user.',
+                    items: {
+                        type: 'object',
+                        additionalProperties: false,
+                        properties: {
+                            name: { type: 'string', required: true },
+                            type: { type: 'string', required: true },
+                            uri: { type: 'string', required: true },
+                            category: { type: 'string' },
+                        },
+                    },
+                },
                 hints: {
                     type: 'array',
                     required: true,
@@ -45,7 +61,12 @@ export function lifecycleTools(deps) {
             },
         },
         render: (_args, value) => text([
-            value.success ? 'ACTIVATION SUCCESSFUL' : 'ACTIVATION FAILED',
+            value.inactive !== undefined
+                ? `INACTIVE OBJECTS: ${value.inactive.length}`
+                : value.success
+                    ? 'ACTIVATION SUCCESSFUL'
+                    : 'ACTIVATION FAILED',
+            ...(value.inactive ?? []).map((o) => `- ${o.name} (${o.type})${o.category ? ` [${o.category}]` : ''} — ${o.uri}`),
             ...value.items.map((item) => {
                 const lines = [`- ${item.name} [${typeLabel(item.type)}]: ${item.status}`];
                 if (item.message)
@@ -62,6 +83,7 @@ export function lifecycleTools(deps) {
         name: 'adt_activate',
         access: 'write',
         description: 'Activate ABAP development objects (CLAS, INTF, PROG + includes, FUGR, DDLS, TABL, …) on the system. Returns per-object status; syntax errors block activation. ' +
+            'INACTIVE-LIST MODE (no `objects`): reads the saved-but-inactive worklist (activation oracle — name/type/uri per entry, optional `user` filter). ' +
             'IMPORTANT: activate ALL related objects in ONE call — `objects` accepts a list. Most backends do NOT cascade ' +
             'activation from a PROG main program (or FUGR) to its includes (TOP/SCR/...): a successful result for the main ' +
             'object alone does NOT mean the program is fully active. Pass the main object AND its includes together, and ' +
@@ -70,7 +92,8 @@ export function lifecycleTools(deps) {
             'includes joint check, duplicate declarations). ' +
             'Pass `transport` when the objects\' package requires a transport request (see adt_transports).',
         parameters: {
-            ...OBJECTS_PARAM,
+            objects: OPTIONAL_OBJECTS_OBJECT,
+            user: { type: 'string', description: 'Inactive-list mode: restrict to this user (default: the logged-on user).' },
             transport: { type: 'string', description: 'Transport request number, e.g. S4HK900001.' },
             checkOnly: { type: 'boolean', description: 'Syntax-check without activating (default false).' },
             ...DESTINATION_PARAM,
@@ -78,6 +101,32 @@ export function lifecycleTools(deps) {
         output: activationOutput,
         execute: async (args, exec) => {
             const entry = await registry.require(destinationOf(args), sessionCwd(exec));
+            // Inactive-list mode (B8): no objects → saved-but-inactive worklist.
+            // Read-only, so it works on every transport and needs no policy gate.
+            const rawObjects = args.objects;
+            if (rawObjects === undefined) {
+                const inactive = await entry.client.listInactiveObjects({
+                    user: typeof args.user === 'string'
+                        ? args.user
+                        : undefined,
+                    signal: exec.signal,
+                });
+                return {
+                    success: true,
+                    items: [],
+                    inactive: inactive.map((o) => ({
+                        name: o.name,
+                        type: o.type,
+                        uri: o.uri,
+                        category: o.category,
+                    })),
+                    hints: [
+                        inactive.length === 0
+                            ? 'no saved-but-inactive objects for this user — nothing pending activation'
+                            : 'activate these objects together (pass them in `objects`) — related objects (mains + includes) must be activated in ONE call',
+                    ],
+                };
+            }
             const checkOnly = args.checkOnly === true;
             // Transport gate (plan §4.6): a real activation on the RFC bridge
             // would answer 200 while being a silent no-op — fail loudly instead.

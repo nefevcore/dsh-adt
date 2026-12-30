@@ -173,19 +173,21 @@ export function fsOpsTools(deps: ToolDeps, tools: Map<string, RoutableTool>) {
     // The `part` parameter selects which FACE of the object read returns
     // (docs/tool-consolidation-plan.md §4): 'source' is the default and every
     // type supports it the same way; 'textelements' (PROG/REPT only) routes
-    // to the textelements engine instead of the source read.
+    // to the textelements engine; 'meta' (D1) and 'outline' (D4) route
+    // through the source-read engine, which serves those faces directly.
     const part = optStr(args.part) ?? 'source';
-    if (part !== 'source' && part !== 'textelements') {
-      throw new Error(`adt_object_read: unknown part '${part}' (source or textelements)`);
+    if (part !== 'source' && part !== 'textelements' && part !== 'meta' && part !== 'outline') {
+      throw new Error(`adt_object_read: unknown part '${part}' (source, textelements, meta or outline)`);
     }
-    if (part === 'textelements' && verb !== 'read') {
-      throw new Error(`adt_object_${verb}: part 'textelements' is a read-only face (call adt_object_read with it)`);
+    if (part !== 'source' && verb !== 'read') {
+      throw new Error(`adt_object_${verb}: part '${part}' is a read-only face (call adt_object_read with it)`);
     }
     const cell = fsCell(verb, row.type)!;
-    const via = part === 'textelements' ? 'textelements' : cell.via!;
+    const via = part === 'textelements' ? 'textelements' : part === 'meta' || part === 'outline' ? 'source' : cell.via!;
     if (part === 'source' && cell.status !== 'yes') throw new Error(fsUnsupportedMessage(verb, row.type));
     // part 'textelements' bypasses the matrix cell (it is a PROG-only face);
-    // the engine itself rejects non-PROG/REPT types with its own clear error.
+    // 'meta'/'outline' are read-only faces available for source-bearing
+    // types; their engine rejects what it cannot serve with a clear error.
     const engine = engines[`${verb}:${via}`];
     if (!engine) frameworkPending(verb, row.type, via);
     const result = await engine!(args, exec);
@@ -265,7 +267,7 @@ export function fsOpsTools(deps: ToolDeps, tools: Map<string, RoutableTool>) {
         ...nameParam,
         part: {
           type: 'string',
-          description: "Which face to read: 'source' (default — source/typed JSON/package content by type) or 'textelements' (PROG/REPT: textpool rows I/S/H).",
+          description: "Which face to read: 'source' (default — source/typed JSON/package content by type), 'textelements' (PROG/REPT: textpool rows I/S/H), 'meta' (object metadata attributes), or 'outline' (declaration symbols with line numbers).",
         },
         version: { type: 'string', description: 'active | inactive | saved | latest.' },
         context: { type: 'boolean', description: 'CLAS/INTF (P2): dependency-contract prologue.' },
@@ -298,6 +300,22 @@ export function fsOpsTools(deps: ToolDeps, tools: Map<string, RoutableTool>) {
             ];
             if (value.note) lines.push(`Note: ${String(value.note)}`);
             return text(lines.join('\n'));
+          }
+          if (value.meta !== undefined && typeof value.meta === 'object') {
+            const meta = value.meta as Record<string, unknown>;
+            return text(
+              Object.entries(meta)
+                .map(([k, v]) => `${k}: ${String(v)}`)
+                .join('\n') || 'no metadata attributes returned',
+            );
+          }
+          if (Array.isArray(value.outline)) {
+            const outline = value.outline as Array<{ name: string; kind: string; line: number; level: number }>;
+            return text(
+              outline.length === 0
+                ? 'outline: no declarations found'
+                : outline.map((o) => `${'  '.repeat(o.level)}${o.kind} ${o.name} (line ${o.line})`).join('\n'),
+            );
           }
           const summary = typeof value.source === 'string'
             ? `${(value.source as string).split('\n').length} source line(s)`

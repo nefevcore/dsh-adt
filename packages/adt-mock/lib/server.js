@@ -1766,6 +1766,60 @@ function hAtcResultDetail({ res, state, path }) {
   </atcresult:result>
 </atcresult:resultList>`));
 }
+// ---- B0 capabilities (inactive list / pretty printer / element info / docu / variants) ----
+function hInactiveObjects({ res, state }) {
+    const inactive = state.objects.filter((o) => o.activeSource !== undefined && o.activeSource !== o.source);
+    res.setHeader('Content-Type', 'application/xml');
+    res.end(adtXml(`<adtcore:objectReferences xmlns:adtcore="${NS_ADT}">` +
+        inactive
+            .map((o) => `<adtcore:objectReference adtcore:uri="${o.uri}" adtcore:type="${o.type}" adtcore:name="${o.name}"/>`)
+            .join('') +
+        `</adtcore:objectReferences>`));
+}
+async function hPrettyPrinter({ res, req }) {
+    const body = await readBody(req);
+    res.setHeader('Content-Type', 'text/plain; charset=utf-8');
+    res.end(body.replace(/\s+/g, ' ').trim() + '\n');
+}
+async function hElementInfo({ res, req, url }) {
+    await readBody(req);
+    const fullname = url.searchParams.get('fullname');
+    res.setHeader('Content-Type', 'application/vnd.sap.adt.elementinfo+xml; charset=utf-8');
+    if (fullname) {
+        const parts = fullname.split('.');
+        res.end(adtXml(`<abapsource:elementInfo xmlns:abapsource="http://www.sap.com/adt/abapsource" xmlns:adtcore="${NS_ADT}" ` +
+            `adtcore:type="TABL/DT" adtcore:name="${xmlEscape(parts[parts.length - 1] ?? fullname)}">` +
+            `<abapsource:properties><abapsource:entry abapsource:key="abapType">TYPE C</abapsource:entry></abapsource:properties>` +
+            `</abapsource:elementInfo>`));
+        return;
+    }
+    const uri = url.searchParams.get('uri') ?? '';
+    if (!uri.includes('#start=')) {
+        res.statusCode = 400;
+        res.end(adtXml(`<exc:exception><message>query parameter missing: uri or fullname needed</message></exc:exception>`));
+        return;
+    }
+    res.end(adtXml(`<abapsource:elementInfo xmlns:abapsource="http://www.sap.com/adt/abapsource" xmlns:adtcore="${NS_ADT}" ` +
+        `adtcore:type="CLAS/OOP" adtcore:name="IV_A">` +
+        `<abapsource:properties><abapsource:entry abapsource:key="visibility">local</abapsource:entry>` +
+        `<abapsource:entry abapsource:key="abapType">TYPE I</abapsource:entry></abapsource:properties>` +
+        `</abapsource:elementInfo>`));
+}
+function hAtcVariants({ res }) {
+    res.setHeader('Content-Type', 'application/xml; charset=utf-8');
+    res.end(adtXml(`<nameditem:namedItemList xmlns:nameditem="http://www.sap.com/adt/nameditem">` +
+        `<nameditem:totalItemCount>2</nameditem:totalItemCount>` +
+        `<nameditem:namedItem name="DEFAULT" description="Default check variant"/>` +
+        `<nameditem:namedItem name="Z_MOCK" description="Mock check variant"/>` +
+        `</nameditem:namedItemList>`));
+}
+function hKeywordDoc({ res, url, path }) {
+    const family = /^\/docu\/([^/]+)\/langu$/.exec(path)?.[1] ?? 'abap';
+    const query = url.searchParams.get('query') ?? url.searchParams.get('dclLanguageHelpId') ?? '';
+    res.setHeader('Content-Type', 'application/vnd.sap.adt.docu.v1+html; charset=utf-8');
+    res.end(`<html lang="EN"><head><title>ABAP Help — ${xmlEscape(query)}</title></head>` +
+        `<body><h1>${xmlEscape(query)}</h1><p>${xmlEscape(family)} keyword documentation for ${xmlEscape(query)}.</p></body></html>`);
+}
 // --- The route table (dispatch order matters — do not reorder) ---------------
 const CREATE_COLLECTIONS = /^\/(oo\/classes|oo\/interfaces|programs\/programs|functions\/groups|ddic\/ddl\/sources|acm\/dcl\/sources|ddic\/ddlx\/sources|bo\/behaviordefinitions|ddic\/srvd\/sources|ddic\/tables|ddic\/structures|ddic\/domains|ddic\/dataelements|ddic\/tabletypes|messageclass|msgclass|packages)$/;
 const TRANSPORT_RE = /^\/cts\/transportrequests\/([^/]+)(?:\/(release))?$/;
@@ -1849,6 +1903,12 @@ const ROUTES = [
     // Structured metadata editors (must precede the generic object routes)
     { method: 'GET', match: (c) => structuredObjectFor(c) !== undefined, handler: hStructuredGet },
     { method: 'PUT', csrf: true, match: (c) => structuredObjectFor(c) !== undefined, handler: hStructuredPut },
+    // B0 routes (must precede the generic object routes)
+    { method: 'GET', match: (c) => c.path === '/activation/inactiveobjects', handler: hInactiveObjects },
+    { method: 'POST', csrf: true, match: (c) => c.path === '/abapsource/prettyprinter', handler: hPrettyPrinter },
+    { method: 'POST', csrf: true, match: (c) => c.path === '/abapsource/codecompletion/elementinfo', handler: hElementInfo },
+    { method: 'GET', match: (c) => c.path === '/atc/variants', handler: hAtcVariants },
+    { method: 'GET', match: (c) => /^\/docu\/[^/]+\/langu$/.test(c.path), handler: hKeywordDoc },
     // Version history / node structure
     { method: 'GET', match: (c) => c.path.endsWith('/source/main/versions'), handler: hVersions },
     { method: 'GET', match: (c) => c.path === '/repository/nodestructure', handler: hNodeStructure },

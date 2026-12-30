@@ -1551,6 +1551,223 @@ export class AdtClient {
   }
 
   // ---------------------------------------------------------------------------
+  // B0 read capabilities (abap-atlas gap, 2026-12-30)
+  // ---------------------------------------------------------------------------
+
+  /**
+   * Saved-but-inactive objects of the session (or a named user) — the
+   * activation oracle (B8). REST: GET /activation/inactiveobjects; the body
+   * is an adtcore:objectReferences list.
+   */
+  async listInactiveObjects(options: { user?: string; signal?: AbortSignal } = {}): Promise<AdtObjectRef[]> {
+    const params = this.baseQuery(options.user ? { user: options.user } : {});
+    const res = await this.request({
+      path: ENDPOINTS.inactiveObjects(params),
+      accept: 'application/vnd.sap.adt.inactiveobjects.v1+xml, application/xml',
+      signal: options.signal,
+    });
+    const root = tryParseXml(res.text);
+    if (!root) return [];
+    return children(root, 'objectReference').map((node) => {
+      const type = attr(node, 'type') ?? '';
+      return {
+        uri: attr(node, 'uri') ?? '',
+        type,
+        name: attr(node, 'name') ?? '',
+        category: type.split('/')[0],
+      };
+    });
+  }
+
+  /**
+   * Format ABAP source with the server pretty printer (I7). REST: POST
+   * /abapsource/prettyprinter with the source as text/plain; the answer is
+   * the formatted text (verified on deloitte-kic S4C).
+   */
+  async prettifySource(source: string, options: { signal?: AbortSignal } = {}): Promise<string> {
+    const res = await this.request({
+      method: 'POST',
+      path: ENDPOINTS.prettyPrinter(this.baseQuery()),
+      body: source,
+      contentType: 'text/plain',
+      accept: 'text/plain, application/xml',
+      stateful: true,
+      timeoutMs: 60_000,
+      signal: options.signal,
+    });
+    return res.text;
+  }
+
+  /**
+   * Metadata attributes of an object without reading its source (D1). REST:
+   * GET the object URI with the type-specific metadata media type. Returns
+   * the adtcore attributes plus the packageRef name when present.
+   */
+  async getObjectMetadata(
+    objectUri: string,
+    options: { type?: string; signal?: AbortSignal } = {},
+  ): Promise<Record<string, string>> {
+    const uri = objectBaseUri(objectUri);
+    const attempts: string[] = [];
+    const typed = metadataAccept(options.type);
+    if (typed !== 'application/xml') attempts.push(typed);
+    attempts.push(MEDIA.object, 'application/xml');
+    let lastError: unknown;
+    for (const accept of attempts) {
+      try {
+        const res = await this.request({ path: uri, accept, signal: options.signal });
+        const root = tryParseXml(res.text);
+        if (!root) return {};
+        const meta: Record<string, string> = {};
+        for (const key of [
+          'name', 'type', 'description', 'responsible', 'language', 'masterLanguage', 'masterSystem',
+          'abapLanguageVersion', 'version', 'createdAt', 'changedAt', 'createdBy', 'changedBy', 'category',
+        ]) {
+          const value = attr(root, key);
+          if (value !== undefined && value !== '') meta[key] = value;
+        }
+        const packageRef = child(root, 'packageRef');
+        if (packageRef && attr(packageRef, 'name')) meta['package'] = attr(packageRef, 'name')!;
+        return meta;
+      } catch (error) {
+        lastError = error;
+      }
+    }
+    throw lastError;
+  }
+
+  /**
+   * Element information at a source position (D6). REST: POST
+   * /abapsource/codecompletion/elementinfo?uri=<uri>#start=<line>,<column>
+   * with the source text as the body. Verified on deloitte-kic S4C: answers
+   * an elementInfo document whose properties are key/value entries.
+   */
+  async getElementInfoAt(
+    objectUri: string,
+    line: number,
+    column: number,
+    source: string,
+    options: { signal?: AbortSignal } = {},
+  ): Promise<{ name?: string; type?: string; properties: Record<string, string> }> {
+    const uri = objectBaseUri(objectUri);
+    const params = this.baseQuery({ uri: `${uri}/source/main#start=${line},${column}` });
+    const res = await this.request({
+      method: 'POST',
+      path: ENDPOINTS.elementInfo(params),
+      body: source,
+      contentType: 'text/plain',
+      accept: 'application/vnd.sap.adt.elementinfo+xml, application/xml',
+      stateful: true,
+      timeoutMs: 60_000,
+      signal: options.signal,
+    });
+    return parseElementInfo(res.text);
+  }
+
+  /** Element information by full name (e.g. `SFLIGHT.CARRID`) — D6. */
+  async getElementInfoByFullName(
+    fullName: string,
+    options: { signal?: AbortSignal } = {},
+  ): Promise<{ name?: string; type?: string; properties: Record<string, string> }> {
+    const params = this.baseQuery({ fullname: fullName });
+    const res = await this.request({
+      method: 'POST',
+      path: ENDPOINTS.elementInfo(params),
+      body: '',
+      contentType: 'text/plain',
+      accept: 'application/vnd.sap.adt.elementinfo+xml, application/xml',
+      stateful: true,
+      timeoutMs: 60_000,
+      signal: options.signal,
+    });
+    return parseElementInfo(res.text);
+  }
+
+  /** ATC check variants (I1): nameditem list. Empty list is a valid answer. */
+  async listAtcVariants(
+    options: { signal?: AbortSignal } = {},
+  ): Promise<{ total: number; variants: Array<{ name: string; description?: string }> }> {
+    const res = await this.request({
+      path: ENDPOINTS.atcVariants(this.baseQuery()),
+      accept: 'application/vnd.sap.adt.nameditem.v1+xml, application/xml',
+      signal: options.signal,
+    });
+    const root = tryParseXml(res.text);
+    if (!root) return { total: 0, variants: [] };
+    const total = Number(childText(root, 'totalItemCount') ?? NaN);
+    const variants: Array<{ name: string; description?: string }> = [];
+    for (const node of root.children) {
+      const name = attr(node, 'name') ?? attr(node, 'title') ?? (node.children.length === 0 ? node.text : undefined);
+      if (!name || node.name === 'totalItemCount') continue;
+      const description = attr(node, 'description') ?? attr(node, 'title') ?? undefined;
+      variants.push({ name, ...(description && description !== name ? { description } : {}) });
+    }
+    return { total: Number.isFinite(total) ? total : variants.length, variants };
+  }
+
+  /**
+   * Language documentation (C9). The abap family answers GET with `query=`;
+   * topic reads a listed topic. Other families (dcl/ddl/...) answer POST on
+   * 7.5x backends — this method tries GET and retries POST on 405.
+   */
+  async keywordDoc(
+    options: { query: string; family?: string; topic?: string; language?: string; signal?: AbortSignal },
+  ): Promise<{ html: string; title?: string; family: string }> {
+    const family = (options.family ?? 'abap').toLowerCase();
+    const params = this.baseQuery({
+      ...(family === 'abap' ? { query: options.query } : family === 'dcl'
+        ? { dclLanguageHelpId: options.query }
+        : { [`${family}SearchWord`]: options.query }),
+      ...(options.topic ? { topic: options.topic } : {}),
+      ...(options.language ? { 'sap-language': options.language } : {}),
+    });
+    const path = ENDPOINTS.keywordDoc(family, params);
+    let res;
+    try {
+      res = await this.request({
+        path,
+        accept: 'application/vnd.sap.adt.docu.v1+html, text/html, */*',
+        timeoutMs: 60_000,
+        signal: options.signal,
+      });
+    } catch (error) {
+      if (error instanceof AdtError && error.status === 405 && !options.signal?.aborted) {
+        res = await this.request({
+          method: 'POST',
+          path,
+          body: '',
+          contentType: 'text/plain',
+          accept: 'application/vnd.sap.adt.docu.v1+html, text/html, */*',
+          stateful: true,
+          timeoutMs: 60_000,
+          signal: options.signal,
+        });
+      } else {
+        throw error;
+      }
+    }
+    const title = res.text.match(/<title[^>]*>([^<]*)<\/title>/i)?.[1]?.trim();
+    return { html: res.text, title, family };
+  }
+
+  /**
+   * Arbitrary read-only GET under /sap/bc/adt (A4). Only GET is supported;
+   * the caller (adt_call) enforces the path allowlist.
+   */
+  async rawGet(
+    path: string,
+    options: { accept?: string; signal?: AbortSignal } = {},
+  ): Promise<{ status: number; contentType?: string; text: string }> {
+    const res = await this.request({
+      path,
+      accept: options.accept ?? 'application/xml, application/json, text/plain, */*',
+      timeoutMs: 60_000,
+      signal: options.signal,
+    });
+    return { status: 200, contentType: res.headers.get('content-type') ?? undefined, text: res.text };
+  }
+
+  // ---------------------------------------------------------------------------
   // Where-used / impact analysis
   // ---------------------------------------------------------------------------
 
@@ -2333,8 +2550,12 @@ export class AdtClient {
     name: string,
     options: { description?: string; packageName?: string; parentName?: string; signal?: AbortSignal } = {},
   ): Promise<AdtValidationResult> {
+    // Normalize the wire form (`DDLS/DF`, `PROG/P`) to the category key the
+    // endpoint map uses; an un-normalized lookup used to silently fall back
+    // to the CLAS endpoint (DDLS validation then hit the wrong resource).
+    const category = type.split('/')[0]!.toUpperCase();
     const endpoint =
-      ENDPOINTS.validationByType[type as keyof typeof ENDPOINTS.validationByType] ??
+      ENDPOINTS.validationByType[category as keyof typeof ENDPOINTS.validationByType] ??
       ENDPOINTS.validationByType.CLAS;
     const params = this.baseQuery({
       objname: name,
@@ -4507,6 +4728,29 @@ function parseValidationResult(xml: string): AdtValidationResult {
     severity: severity ?? checkResult ?? undefined,
     shortText: childText(data, 'SHORT_TEXT') ?? undefined,
     ok: severity ? severity !== 'ERROR' && severity !== 'E' : checkResult ? checkResult !== 'E' : undefined,
+  };
+}
+
+/**
+ * Parse an elementInfo document (D6): root attributes adtcore:name/type and
+ * abapsource:properties/entry[@key] children. An empty elementInfo (no name,
+ * no properties) is the backend's honest "nothing at this position" answer.
+ */
+function parseElementInfo(xml: string): { name?: string; type?: string; properties: Record<string, string> } {
+  const root = tryParseXml(xml);
+  if (!root) return { properties: {} };
+  const properties: Record<string, string> = {};
+  const props = findElement(root, 'properties');
+  if (props) {
+    for (const entry of children(props, 'entry')) {
+      const key = attr(entry, 'key') ?? attr(entry, 'name');
+      if (key) properties[key] = entry.text;
+    }
+  }
+  return {
+    name: attr(root, 'name') ?? undefined,
+    type: attr(root, 'type') ?? undefined,
+    properties,
   };
 }
 

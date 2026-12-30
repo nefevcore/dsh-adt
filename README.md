@@ -2,7 +2,7 @@
 
 [![npm](https://img.shields.io/npm/v/@nefevcore/abap-adt-dsh-plugin?label=%40nefevcore%2Fabap-adt-dsh-plugin)](https://www.npmjs.com/package/@nefevcore/abap-adt-dsh-plugin)
 [![license](https://img.shields.io/badge/license-MIT-green)](#许可证)
-[![tests](https://img.shields.io/badge/tests-461-brightgreen)](#测试)
+[![tests](https://img.shields.io/badge/tests-472-brightgreen)](#测试)
 [![dsh plugin](https://img.shields.io/badge/dsh--plugin-listed-blue)](https://github.com/topics/dsh-plugin)
 
 > **English** — Agent-native SAP ABAP access for [DeepSeek Harness (DSH)](https://github.com/deepseek-ai/deepseek-harness): a Cordis plugin that speaks the SAP ADT REST protocol directly (`/sap/bc/adt`; no SAP libraries, no IDE) and registers **37 `adt_*` tools** covering the full loop *search → read → edit → activate → unit test → ATC → transport → execute → debug → error analysis*, plus agent-scale capabilities (protocol-level `$batch`, whole-package release gates, DDIC structured editors, one-step table creation from field lists, conflict-checked local snapshots, local export, offline abaplint, method-level read/edit, dependency-contract context prologues, a read-only capability sweep, transport co-change analysis) and — absorbing the official SAP ADT MCP toolset's highlights — **quickfix evaluate/apply** (`adt_quickfix`), the **ATC exemption workflow** (`adt_atc_exemption`), the **creatable-type catalog + server-side creation validation** (`adt_object_types`), the **SAP Gateway error log** (`adt_gateway_errors`, the OData counterpart of ST22 dumps) and **transport-content unified diffs** (`adt_transport_diff`, the review material for the human release decision); every tool carries an explicit READ-ONLY / MUTATING governance annotation in its description. Conversational destination management (create connections from the local SAP GUI list by just chatting). Governance is two-sided: write-side per-destination policy knobs with dev/qa/prd environment profiles, read-side sensitive-table blocklists for data preview. Releasing a transport is deliberately a human decision and not exposed as a tool. Ships with a zero-config mock server, so you can try everything without an SAP system. Agent-facing usage guide with the critical limitations first: [docs/agent-guide.md](docs/agent-guide.md).
@@ -68,7 +68,7 @@ plugin_manager { action: "install_bundle", target: "<仓库>/packages/dsh-abap-w
 
 0.7.0 起仓库分为**纯内核**与**宿主适配**两层：
 
-- **`@nefevcore/abap-adt-core`（纯内核）**——全部 37 个 `adt_*` 工具、目的地注册表、双向治理策略、OCC 快照、锁账本、调试器会话、配置分层。零 DSH 依赖，主入口 `assembleAdtTools(deps, host)` 聚合工具目录（参数已是标准 JSON Schema），并导出 `AdtRegistry` / `LockLedger` / `DebuggerManager` / `composeLayers` / `deepCompact` 等全部引擎件。宿主适配三个结构化缝（定义在内核 `src/tooldef.ts`）：
+- **`@nefevcore/abap-adt-core`（纯内核）**——全部 41 个 `adt_*` 工具、目的地注册表、双向治理策略、OCC 快照、锁账本、调试器会话、配置分层。零 DSH 依赖，主入口 `assembleAdtTools(deps, host)` 聚合工具目录（参数已是标准 JSON Schema），并导出 `AdtRegistry` / `LockLedger` / `DebuggerManager` / `composeLayers` / `deepCompact` 等全部引擎件。宿主适配三个结构化缝（定义在内核 `src/tooldef.ts`）：
 
   - `ToolHost.get('fs')` → `AdtFileSystem`（快照/导出/本地检查的文件面；DSH 的 dsh-fs 服务结构兼容，其他宿主给小适配器）
   - `ToolHost.get('credentials')` → 密码引用解析缝（`ADT_<NAME>_PASSWORD` 词汇）
@@ -205,7 +205,7 @@ dsh plugin --profile web exec abap-adt-preset --force
 
 ## 核心能力
 
-- **代理原生工具**：37 个 `adt_*` 工具，AI 自主编排多步开发流程
+- **代理原生工具**：41 个 `adt_*` 工具，AI 自主编排多步开发流程
 - **RFC bridge 目的地（SAProuter-only 系统）**：目的地 `bridge` 块把 ADT 流量经 `SADT_REST_RFC_ENDPOINT` 走 RFC（open-rfc 纯 JS 进程内桥，无 Python / 无 NW RFC SDK）；激活与调试器在该传输上以 `[TRANSPORT]` 硬失败（结构性无会话），读/搜索/存草稿/检查可用——见 `docs/rfc-bridge-destination-plan.md`
 - **双向治理**：写侧 per-destination 策略（11 开关 + dev/qa/prd profile——prd 硬拒执行/批量写/调试器）；读侧敏感表黑名单（三档目录，deny 零请求拒绝，豁免审计留痕）
 - **ABAP 调试器（零安装）**：`adt_debug` 单工具九动作走标准 ADT REST——断点/监听/单步/栈/变量（写值双重 opt-in）

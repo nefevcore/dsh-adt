@@ -24,6 +24,10 @@ export function atcRunTools(deps) {
                 'program. P1–P4 aggregates come from the result body when it carries them, otherwise they are derived from the ' +
                 'finding priorities; the LIST form remains the authoritative source for aggregates.',
             parameters: {
+                variants: {
+                    type: 'boolean',
+                    description: 'List the ATC check variants available on the system (`/atc/variants`); empty list is a valid answer.',
+                },
                 displayId: {
                     type: 'string',
                     description: 'One result in full (display id from the list form). Omit to list runs.',
@@ -63,6 +67,19 @@ export function atcRunTools(deps) {
                     type: 'object',
                     additionalProperties: false,
                     properties: {
+                        // variants shape (I1)
+                        variantTotal: { type: 'integer' },
+                        variants: {
+                            type: 'array',
+                            items: {
+                                type: 'object',
+                                additionalProperties: false,
+                                properties: {
+                                    name: { type: 'string', required: true },
+                                    description: { type: 'string' },
+                                },
+                            },
+                        },
                         // list shape
                         count: { type: 'integer' },
                         runs: {
@@ -116,6 +133,12 @@ export function atcRunTools(deps) {
                     },
                 },
                 render: (_args, value) => {
+                    if (value.variants !== undefined) {
+                        return text([
+                            `ATC check variants: ${value.variantTotal ?? value.variants.length}`,
+                            ...value.variants.map((v) => `- ${v.name}${v.description ? ` — ${v.description}` : ''}`),
+                        ].join('\n'));
+                    }
                     if (value.runs !== undefined) {
                         return text([
                             `ATC runs: ${value.count}`,
@@ -150,6 +173,14 @@ export function atcRunTools(deps) {
             isConcurrencySafe: () => true,
             execute: async (args, exec) => {
                 const entry = await registry.require(destinationOf(args), sessionCwd(exec));
+                // ---- check variants (I1) ---------------------------------------------
+                if (args.variants === true) {
+                    const result = await entry.client.listAtcVariants({ signal: exec.signal });
+                    return {
+                        variantTotal: result.total,
+                        variants: result.variants,
+                    };
+                }
                 // ---- one result ------------------------------------------------------
                 const displayId = optStr(args.displayId);
                 if (displayId) {

@@ -67,6 +67,7 @@ import { selfcheckTools } from './tools/selfcheck.js';
 import { debuggerTools } from './tools/debugger.js';
 import { textElementTools } from './tools/textelements.js';
 import { cochangeTools } from './tools/cochange.js';
+import { b0Tools } from './tools/b0.js';
 import { crudTools } from './tools/crud.js';
 import { fsOpsTools } from './tools/fsops.js';
 void crudTools; // (A-group removal: the crud facade is no longer assembled; kept exported for its module's own tests)
@@ -183,6 +184,7 @@ export function assembleAdtTools(deps, host) {
         ...selfcheckTools(deps),
         ...debuggerTools(deps),
         ...cochangeTools(deps),
+        ...b0Tools(deps),
     ];
     const fs = fsOpsTools(deps, engineMap);
     return [...registered, ...fs];

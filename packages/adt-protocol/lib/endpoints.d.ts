@@ -245,5 +245,19 @@ export declare const ENDPOINTS: {
      * `headings` (list headings H).
      */
     readonly textElements: (programName: string, subsource: "symbols" | "selections" | "headings") => string;
+    /** Saved-but-inactive object list (B8). */
+    readonly inactiveObjects: (query?: AdtQueryParams) => string;
+    /** ABAP pretty printer (I7; POST source as text/plain, text/plain answer). */
+    readonly prettyPrinter: (query?: AdtQueryParams) => string;
+    /** Element information at a source position / by full name (D6; POST). */
+    readonly elementInfo: (query?: AdtQueryParams) => string;
+    /** ATC check variant list (I1; nameditem XML). */
+    readonly atcVariants: (query?: AdtQueryParams) => string;
+    /**
+     * Language documentation (C9): abap/dcl/ddl/ddla/ddlx/dras `langu`
+     * collections. The abap family answers GET with `query=`; the others are
+     * POST-only on 7.5x backends.
+     */
+    readonly keywordDoc: (family: string, query?: AdtQueryParams) => string;
 };
 //# sourceMappingURL=endpoints.d.ts.map

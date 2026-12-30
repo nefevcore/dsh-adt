@@ -13,5 +13,19 @@
  */
 import { type ToolHost } from '../tooldef.js';
 import { type ToolDeps } from './common.js';
+/** One symbol of a local source outline (D4). */
+export interface OutlineSymbol {
+    name: string;
+    kind: string;
+    line: number;
+    level: number;
+}
+/**
+ * Local source outline (D4 fallback): declaration statements with 1-based
+ * line numbers. Handles chained `DATA:`/`TYPES:` lists (one symbol per item)
+ * and inline `DATA(lv_x)` declarations; `BEGIN OF`/`END OF` components are
+ * skipped (the structure itself is the symbol).
+ */
+export declare function outlineOf(source: string): OutlineSymbol[];
 export declare function readTools(deps: ToolDeps, ctx?: ToolHost): import("../tooldef.js").DefinedTool[];
 //# sourceMappingURL=read.d.ts.map

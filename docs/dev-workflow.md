@@ -4,7 +4,7 @@
 
 原始流程：**建请求 → 建域 → 建数据元素 → 建表 → 写代码（含绘制屏幕）→ 激活 → 测试 → 释放请求**
 
-该流程主干正确，但有遗漏与两处硬约束。补全后如上图；当前 37 个 `adt_*` 工具全部归位（0.9.0 精简后为 32 个，0.14.0 吸纳 SAP 官方 ADT MCP 工具面后再增 5 个）。
+该流程主干正确，但有遗漏与两处硬约束。补全后如上图；当前 41 个 `adt_*` 工具全部归位（0.9.0 精简后为 32 个，0.14.0 吸纳 SAP 官方 ADT MCP 工具面后再增 5 个）。
 
 ## 遗漏与修正
 
@@ -20,17 +20,17 @@
 | 8 | **测试维度与失败回路** | Unit/ATC 之外：`adt_execute`（真跑）、`adt_data_preview`（数据验证，读侧敏感表黑名单前置）、`adt_dumps`（ST22 排障：无 dumpId=列表 / 带dumpId=详情）、**`adt_debug`**（标准 ADT REST 调试器：断点/监听/单步/栈/变量，一个工具九个 action）；失败沿回路返工，而非线性走完 |
 | 9 | **释放 = 人工** | 客户端具备 release 能力但**刻意不设工具**（责任与审计边界）；释放前用 versions/diff 复核、`adt_transports {number}` 终检请求内容 |
 
-## 工具 → 阶段映射（37 个全部入图）
+## 工具 → 阶段映射（41 个全部入图）
 
 | 阶段 | 工具 |
 |---|---|
 | **0 准备**（连接 · 包 · 权限 · 巡检） | `adt_list_destinations` `adt_system_info` `adt_ping` `adt_create_destination` `adt_list_gui_connections` `adt_permissions` `adt_selfcheck` `adt_search` `adt_object_read {type:'DEVC'}`（包成员；建包 `adt_object_write` DEVC） |
 | **1 传输请求**（建请求） | `adt_transports`（无 number=列表查/选已有请求号；新请求号 = 显式 `transport` 或 lock 自动分配） |
 | **2 建 DDIC**（域→元素→表） | `adt_object_write`（DOMA/DTEL/TABL+fields/STRU/TTYP/MSAG，含 structured 面与 fields 一步 DDL 流） `adt_object_read/edit`（structured 面读写已有） |
-| **3 写代码**（OCC · 屏幕策略） | `adt_object_types`（建前：可创建类型目录 + 名称的服务端校验）→ `adt_object_read`（方法窗口+契约序言）→ `adt_object_edit`（方法级手术 / sourceFile）→ `adt_object_write`（CLAS/INTF/PROG/FUNC/DDLS 骨架）、`adt_object_read {part:'textelements'}`、`adt_where_used` + `adt_cochange`（改前影响/共变分析） |
-| **4 检查·激活** | `adt_check` → `adt_activate`；锁旁路：`adt_lock_info` `adt_unlock_all`（EU510 残留锁） |
+| **3 写代码**（OCC · 屏幕策略） | `adt_object_types`（建前：可创建类型目录 + 名称的服务端校验）→ `adt_object_read`（方法窗口+契约序言）→ `adt_object_edit`（方法级手术 / sourceFile）→ `adt_object_write`（CLAS/INTF/PROG/FUNC/DDLS 骨架）、`adt_object_read {part:'textelements' | 'meta' | 'outline'}`、`adt_where_used` + `adt_cochange`（改前影响/共变分析）、`adt_element_info`（位置/全名元素信息）、`adt_keyword_doc`（版本内语言帮助）、`adt_format`（服务端美化，只读） |
+| **4 检查·激活** | `adt_check` → `adt_activate`（无 objects = 未激活清单） `adt_atc_runs {variants:true}`；锁旁路：`adt_lock_info` `adt_unlock_all`（EU510 残留锁） |
 | **5 测试验证**（含调试） | `adt_run_unit_tests` `adt_run_atc` `adt_atc_runs`（无 displayId=列表 / 带 displayId=单结果） `adt_quickfix`（finding 位置的自动修正：提案 → 补丁源码） `adt_atc_exemption`（误报的豁免申请，人工审批） `adt_execute` `adt_data_preview` `adt_dumps` `adt_gateway_errors`（OData/ICF 失败看网关错误日志）；调试器：`adt_debug`（listen/status/detach/断点/单步/变量/栈/setVariable）；门禁：`adt_release_gate` |
 | **6 释放**（人工决策） | `adt_object_versions` `adt_version_diff`（变更复核）、`adt_transport_diff`（请求内容的 unified diff）、`adt_transports {number}`（请求终检）；release 本身无工具 |
-| **横切**（全程可用） | `adt_batch`（$batch 只读扇出） `adt_export_objects`（源码落盘） `adt_local_check`（离线 abaplint） `adt_object_delete`（拆除误建） |
+| **横切**（全程可用） | `adt_batch`（$batch 只读扇出） `adt_export_objects`（源码落盘） `adt_local_check`（离线 abaplint） `adt_object_delete`（拆除误建） `adt_call`（只读 GET 逃生口） |
 
 > 调试器治理：`allowDebugger` 默认关（会停生产进程）、写变量值再需 `allowDebugVariables`（双重 opt-in，`adt_debug` 的 setVariable action）、`profile: prd` 目的地硬拒整族；demo 目的地（进程内 mock）可零配置演练全部阶段（含调试器全链路）。

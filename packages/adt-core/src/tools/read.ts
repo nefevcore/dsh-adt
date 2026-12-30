@@ -34,6 +34,81 @@ interface ReadMeta {
   lang: string;
 }
 
+/** One symbol of a local source outline (D4). */
+export interface OutlineSymbol {
+  name: string;
+  kind: string;
+  line: number;
+  level: number;
+}
+
+/**
+ * Local source outline (D4 fallback): declaration statements with 1-based
+ * line numbers. Handles chained `DATA:`/`TYPES:` lists (one symbol per item)
+ * and inline `DATA(lv_x)` declarations; `BEGIN OF`/`END OF` components are
+ * skipped (the structure itself is the symbol).
+ */
+export function outlineOf(source: string): OutlineSymbol[] {
+  const out: OutlineSymbol[] = [];
+  const lines = source.split('\n');
+  let skipEnd = -1;
+  let chainContinue = false;
+  for (let i = 0; i < lines.length; i++) {
+    const raw = lines[i]!;
+    if (/^\s*[*]/.test(raw)) continue;
+    const code = raw.replace(/".*$/, '').trim();
+    if (!code) continue;
+    const line = i + 1;
+    if (skipEnd >= 0) {
+      if (/^\s*END OF\s+/i.test(code)) skipEnd = -1;
+      continue;
+    }
+    if (/^\s*BEGIN OF\s+/i.test(code)) {
+      skipEnd = line;
+      continue;
+    }
+    // Continuation line of a chained `DATA:`/`TYPES:` list (previous line
+    // ended with a comma).
+    if (chainContinue) {
+      const m = /^([A-Za-z0-9_\/]+)\b/.exec(code);
+      if (m && !/^(ENDCLASS|ENDMETHOD|METHOD|DATA|TYPES|CLASS)/i.test(m[1]!)) {
+        out.push({ name: m[1]!, kind: 'CHAIN', line, level: 0 });
+      }
+      chainContinue = code.endsWith(',');
+      continue;
+    }
+    const single = /^\s*(CLASS|INTERFACE|METHOD|FORM|FUNCTION|MODULE|CLASS-METHODS|CLASS-DATA|CONSTANTS|TYPES|DATA)\s+([A-Za-z0-9_\/]+)/i.exec(code);
+    if (single) {
+      const kw = single[1]!.toUpperCase();
+      const name = single[2]!;
+      if (kw === 'CLASS' && /^\s*CLASS\s+\S+\s+IMPLEMENTATION/i.test(code)) continue;
+      out.push({ name, kind: kw, line, level: kw === 'METHOD' || kw === 'FORM' ? 1 : 0 });
+      continue;
+    }
+    const chained = /^\s*(CLASS-METHODS|CLASS-DATA|CONSTANTS|TYPES|DATA)\s*:\s*(.+)$/i.exec(code);
+    if (chained) {
+      const kw = chained[1]!.toUpperCase();
+      const bodyChain = chained[2]!;
+      for (const seg of bodyChain.split(',')) {
+        const begin = /^\s*BEGIN OF\s+([A-Za-z0-9_\/]+)/i.exec(seg);
+        if (begin) {
+          out.push({ name: begin[1]!, kind: kw, line, level: 0 });
+          skipEnd = line;
+          break;
+        }
+        const m = /^\s*([A-Za-z0-9_\/]+)/.exec(seg);
+        if (!m) continue;
+        out.push({ name: m[1]!, kind: kw, line, level: 0 });
+      }
+      if (skipEnd < 0) chainContinue = bodyChain.endsWith(',');
+      continue;
+    }
+    const inline = /^\s*(DATA|FIELD-SYMBOLS)\s*\(\s*([A-Za-z0-9_\/]+)\s*\)/i.exec(code);
+    if (inline) out.push({ name: inline[2]!, kind: inline[1]!.toUpperCase(), line, level: 0 });
+  }
+  return out;
+}
+
 function readPresentationMeta(value: { name: string; type: string; source: string }): ReadMeta | null {
   const source = value.source ?? '';
   const rawLines = source.split('\n');
@@ -103,6 +178,14 @@ export function readTools(deps: ToolDeps, ctx?: ToolHost) {
         type: 'integer',
         description: `Contracts to resolve into the prologue (default ${DEFAULT_CONTEXT_DEPS}, clamped ${CONTEXT_DEPS_MIN}–${CONTEXT_DEPS_MAX}).`,
       },
+      part: {
+        type: 'string',
+        description: "Read face: 'source' (default), 'meta' (object metadata attributes) or 'outline' (local symbol table with line numbers).",
+      },
+      version: {
+        type: 'string',
+        description: "Source version: 'active', 'inactive', 'saved'/'latest' (current source), or a historical version id from adt_object_versions.",
+      },
       ...DESTINATION_PARAM,
     },
     output: {
@@ -142,6 +225,21 @@ export function readTools(deps: ToolDeps, ctx?: ToolHost) {
               'unresolved dependencies (visible, with reasons) and called function modules.',
           },
           note: { type: 'string', description: 'Present when the returned source was truncated at the char cap.' },
+          meta: { type: 'object', additionalProperties: true, description: "part:'meta' — object metadata attributes (name/type/description/responsible/package/timestamps)." },
+          outline: {
+            type: 'array',
+            description: "part:'outline' — declaration symbols with 1-based line numbers.",
+            items: {
+              type: 'object', additionalProperties: false,
+              properties: {
+                name: { type: 'string', required: true },
+                kind: { type: 'string', required: true },
+                line: { type: 'integer', required: true },
+                level: { type: 'integer', required: true },
+              },
+            },
+          },
+          versionLabel: { type: 'string', description: 'The source version that was read when `version` selected one.' },
         },
       },
       render: (_args, value) => {
@@ -205,7 +303,72 @@ export function readTools(deps: ToolDeps, ctx?: ToolHost) {
           `adt_read_object: ${ref.name} is a package — list its objects with adt_package_content (packageName: ${ref.name}).`,
         );
       }
-      const parsed = await entry.client.readSource(ref.uri, { signal: exec.signal });
+      // ---- part faces (D1 metadata / D4 outline) ---------------------------
+      const part = typeof args.part === 'string' && args.part ? args.part : 'source';
+      if (part === 'meta') {
+        const meta = await entry.client.getObjectMetadata(ref.uri, {
+          type: ref.type,
+          signal: exec.signal,
+        });
+        return {
+          uri: ref.uri,
+          name: ref.name,
+          type: ref.type,
+          source: '',
+          startLine: 1,
+          endLine: 0,
+          totalLines: 0,
+          meta,
+        };
+      }
+      if (part === 'outline') {
+        const outlineSource = (await entry.client.readSource(ref.uri, { signal: exec.signal })).source;
+        const outline = outlineOf(outlineSource);
+        return {
+          uri: ref.uri,
+          name: ref.name,
+          type: ref.type,
+          source: '',
+          startLine: 1,
+          endLine: 0,
+          totalLines: outlineSource.endsWith('\n')
+            ? outlineSource.split('\n').length - 1
+            : outlineSource.split('\n').length,
+          outline,
+        };
+      }
+      if (part !== 'source') {
+        throw new Error(`adt_read_object: unknown part '${part}' (source, meta, outline or textelements)`);
+      }
+
+      // ---- version selection (D3) -----------------------------------------
+      const versionArg = typeof args.version === 'string' && args.version ? args.version : undefined;
+      let versionLabel: string | undefined;
+      let parsed: { source: string; properties: Array<{ key: string; value: string }> };
+      if (versionArg === 'active' || versionArg === 'inactive') {
+        parsed = await entry.client.readSource(ref.uri, { version: versionArg, signal: exec.signal });
+        versionLabel = versionArg;
+      } else if (versionArg && versionArg !== 'saved' && versionArg !== 'latest') {
+        const versions = await entry.client.getVersions(ref.uri, { signal: exec.signal });
+        const match = versions.find(
+          (v) =>
+            v.versionId === versionArg ||
+            v.versionId.endsWith(`/${versionArg}`) ||
+            v.contentUri?.includes(`version=${versionArg}`),
+        );
+        if (!match?.contentUri) {
+          throw new Error(
+            `adt_read_object: version '${versionArg}' not found in the history of ${ref.name} (known: ${versions
+              .map((v) => v.versionId.split('/').pop())
+              .join(', ')}; keywords active/inactive/saved)`,
+          );
+        }
+        const versionSource = await entry.client.getVersionSource(match.contentUri, { signal: exec.signal });
+        parsed = { source: versionSource, properties: [] };
+        versionLabel = match.versionId.split('/').pop() ?? versionArg;
+      } else {
+        parsed = await entry.client.readSource(ref.uri, { signal: exec.signal });
+      }
       const properties: Record<string, string> = {};
       for (const p of parsed.properties) properties[p.key] = p.value;
       const description = properties['description'] ?? '';
@@ -303,6 +466,7 @@ export function readTools(deps: ToolDeps, ctx?: ToolHost) {
         totalLines,
         method: methodName || undefined,
         contextPrologue,
+        versionLabel,
         localCopy,
         snapshotHash,
         note,

@@ -313,5 +313,29 @@ export const ENDPOINTS = {
    */
   textElements: (programName: string, subsource: 'symbols' | 'selections' | 'headings') =>
     `${ADT_BASE}/textelements/programs/${encodeURIComponent(programName)}/source/${subsource}`,
+
+  // --- B0 additions (abap-atlas capability gap, 2026-12-30) -----------------
+
+  /** Saved-but-inactive object list (B8). */
+  inactiveObjects: (query?: AdtQueryParams) =>
+    `${ADT_BASE}/activation/inactiveobjects${toQuery(query)}`,
+
+  /** ABAP pretty printer (I7; POST source as text/plain, text/plain answer). */
+  prettyPrinter: (query?: AdtQueryParams) => `${ADT_BASE}/abapsource/prettyprinter${toQuery(query)}`,
+
+  /** Element information at a source position / by full name (D6; POST). */
+  elementInfo: (query?: AdtQueryParams) =>
+    `${ADT_BASE}/abapsource/codecompletion/elementinfo${toQuery(query)}`,
+
+  /** ATC check variant list (I1; nameditem XML). */
+  atcVariants: (query?: AdtQueryParams) => `${ADT_BASE}/atc/variants${toQuery(query)}`,
+
+  /**
+   * Language documentation (C9): abap/dcl/ddl/ddla/ddlx/dras `langu`
+   * collections. The abap family answers GET with `query=`; the others are
+   * POST-only on 7.5x backends.
+   */
+  keywordDoc: (family: string, query?: AdtQueryParams) =>
+    `${ADT_BASE}/docu/${encodeURIComponent(family)}/langu${toQuery(query)}`,
 } as const;
 

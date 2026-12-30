@@ -34,6 +34,7 @@ import { structureTools } from '../lib/tools/structure.js';
 import { debuggerTools } from '../lib/tools/debugger.js';
 import { textElementTools } from '../lib/tools/textelements.js';
 import { cochangeTools } from '../lib/tools/cochange.js';
+import { b0Tools } from '../lib/tools/b0.js';
 import { crudTools } from '../lib/tools/crud.js';
 import { fsOpsTools } from '../lib/tools/fsops.js';
 import { DebuggerManager } from '../lib/debugger.js';
@@ -314,6 +315,7 @@ test('tool catalog: every adt_* tool accounted for (published numbers)', async (
     ...selfcheckTools(deps),
     ...debuggerTools(deps),
     ...cochangeTools(deps),
+    ...b0Tools(deps),
     // A-group removal (docs/ddic-fsops-matrix-plan.md §6): the nine CRUD-era
     // tools are no longer registered — they are internal engines of the four
     // fs_ops tools below. C-group: textelements likewise became an engine of
@@ -325,7 +327,7 @@ test('tool catalog: every adt_* tool accounted for (published numbers)', async (
   ];
   const names = all.map((t) => t.name).sort();
   assert.equal(new Set(names).size, names.length, 'duplicate tool name registered');
-  assert.equal(names.length, 37, `catalog size drifted: ${names.length} — update README/docs badge and this pin together`);
+  assert.equal(names.length, 41, `catalog size drifted: ${names.length} — update README/docs badge and this pin together`);
   assert.ok(names.includes('adt_selfcheck'));
   assert.ok(names.includes('adt_object_write') && names.includes('adt_object_read'));
   assert.ok(names.includes('adt_object_edit') && names.includes('adt_object_delete'));

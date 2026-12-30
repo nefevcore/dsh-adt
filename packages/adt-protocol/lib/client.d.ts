@@ -368,6 +368,91 @@ export declare class AdtClient {
         signal?: AbortSignal;
     }): Promise<AdtObjectVersion[]>;
     /**
+     * Saved-but-inactive objects of the session (or a named user) — the
+     * activation oracle (B8). REST: GET /activation/inactiveobjects; the body
+     * is an adtcore:objectReferences list.
+     */
+    listInactiveObjects(options?: {
+        user?: string;
+        signal?: AbortSignal;
+    }): Promise<AdtObjectRef[]>;
+    /**
+     * Format ABAP source with the server pretty printer (I7). REST: POST
+     * /abapsource/prettyprinter with the source as text/plain; the answer is
+     * the formatted text (verified on deloitte-kic S4C).
+     */
+    prettifySource(source: string, options?: {
+        signal?: AbortSignal;
+    }): Promise<string>;
+    /**
+     * Metadata attributes of an object without reading its source (D1). REST:
+     * GET the object URI with the type-specific metadata media type. Returns
+     * the adtcore attributes plus the packageRef name when present.
+     */
+    getObjectMetadata(objectUri: string, options?: {
+        type?: string;
+        signal?: AbortSignal;
+    }): Promise<Record<string, string>>;
+    /**
+     * Element information at a source position (D6). REST: POST
+     * /abapsource/codecompletion/elementinfo?uri=<uri>#start=<line>,<column>
+     * with the source text as the body. Verified on deloitte-kic S4C: answers
+     * an elementInfo document whose properties are key/value entries.
+     */
+    getElementInfoAt(objectUri: string, line: number, column: number, source: string, options?: {
+        signal?: AbortSignal;
+    }): Promise<{
+        name?: string;
+        type?: string;
+        properties: Record<string, string>;
+    }>;
+    /** Element information by full name (e.g. `SFLIGHT.CARRID`) — D6. */
+    getElementInfoByFullName(fullName: string, options?: {
+        signal?: AbortSignal;
+    }): Promise<{
+        name?: string;
+        type?: string;
+        properties: Record<string, string>;
+    }>;
+    /** ATC check variants (I1): nameditem list. Empty list is a valid answer. */
+    listAtcVariants(options?: {
+        signal?: AbortSignal;
+    }): Promise<{
+        total: number;
+        variants: Array<{
+            name: string;
+            description?: string;
+        }>;
+    }>;
+    /**
+     * Language documentation (C9). The abap family answers GET with `query=`;
+     * topic reads a listed topic. Other families (dcl/ddl/...) answer POST on
+     * 7.5x backends — this method tries GET and retries POST on 405.
+     */
+    keywordDoc(options: {
+        query: string;
+        family?: string;
+        topic?: string;
+        language?: string;
+        signal?: AbortSignal;
+    }): Promise<{
+        html: string;
+        title?: string;
+        family: string;
+    }>;
+    /**
+     * Arbitrary read-only GET under /sap/bc/adt (A4). Only GET is supported;
+     * the caller (adt_call) enforces the path allowlist.
+     */
+    rawGet(path: string, options?: {
+        accept?: string;
+        signal?: AbortSignal;
+    }): Promise<{
+        status: number;
+        contentType?: string;
+        text: string;
+    }>;
+    /**
      * Find objects that reference or depend on the given object (where-used).
      * Hits the `/repository/informationsystem/usageReferences` collection with
      * the object URI. Parsing is tolerant of the `usagereferences:` prefix.
