@@ -266,6 +266,27 @@ export function selfcheckTools(deps: ToolDeps) {
           : ({ kind: 'okEmpty', detail: 'no dumps (truthful on a healthy system)' } as const);
       });
 
+      const traceCap = await attempt('trace_list', async () => {
+        const res = await client.rawGet('/sap/bc/adt/runtime/traces/abaptraces?$top=1', {
+          accept: 'application/atom+xml;type=feed',
+          signal: exec.signal,
+        });
+        const count = (res.text.match(/<(?:[A-Za-z0-9_-]+:)?entry\b/g) ?? []).length;
+        return count > 0
+          ? ({ kind: 'ok', detail: `${count} trace(s)` } as const)
+          : ({ kind: 'okEmpty', detail: 'no trace files (truthful without recorded traces)' } as const);
+      });
+
+      const sqlmCap = await attempt('sqlm_list', async () => {
+        const res = await client.rawGet('/sap/bc/adt/sqlm/data?object_type=SQLM&source_name=ALL', {
+          accept: 'application/vnd.sap.bc.adt.tools.sqlm.marker.v1+xml',
+          signal: exec.signal,
+        });
+        return /sqlmAdtData/.test(res.text)
+          ? ({ kind: 'ok', detail: 'SQLM marker data answered' } as const)
+          : ({ kind: 'error', error: new Error('unexpected SQLM response'), detail: 'sqlm_list' } as const);
+      });
+
       const transportsCap = await attempt('transports_list', async () => {
         const transports = await client.listTransports({ signal: exec.signal });
         return transports.length > 0
@@ -340,6 +361,8 @@ export function selfcheckTools(deps: ToolDeps) {
       pushObj('active version read', 'adt_object_read', activeCap);
       push('dump feed', 'adt_log_read', dumpsCap);
       push('dump detail', 'adt_log_read', dumpDetailCap);
+      push('trace list', 'adt_log_read', traceCap);
+      push('sqlm list', 'adt_log_read', sqlmCap);
       push('transport feed', 'adt_transports', transportsCap);
       push('connectivity ping', 'adt_ping', pingCap);
       push('system info', 'adt_system_info', systemCap, pingCap.kind === 'ok' && systemCap.kind === 'error');

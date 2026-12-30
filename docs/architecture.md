@@ -68,7 +68,7 @@ flowchart TB
 |---|---|
 | `adt_batch` | 协议级 $batch：多个 ADT 请求一次 HTTP 往返（默认只读 GET 扇出；写部分需 `allowBatchWrites` 开关） |
 | `adt_execute` | 在系统上运行程序 / `if_oo_adt_classrun` 类并取回控制台输出（写→激活→执行→观察闭环） |
-| `adt_log_read` | 统一只读日志/错误入口（`source:'dump'` ST22 短转储列表+三视图详情 / `source:'gateway'` 网关错误日志） |
+| `adt_log_read` | 统一只读日志/错误/跟踪入口（`source:'dump'` ST22 短转储列表+三视图详情 / `source:'gateway'` 网关错误日志 / `source:'trace'` ABAP profiler 跟踪列表+分析 / `source:'sqlm'` SQL Monitor 快照数据） |
 | `adt_object_read/write/edit` 的 structured 面 | DDIC 结构化编辑器：MSAG/DOMA/DTEL/TTYP 的元数据级读写（read-modify-write 保属性） |
 | `adt_release_gate` | 预发布门禁：一次跑完语法 + ABAP Unit + ATC，输出 go/no-go，验证通过才 release |
 | `adt_export_objects` | 把包/对象集源码落盘为 `.abap` 文件（带类型后缀，abaplint 兼容），支持 git 版本化、离线评审、备份 |

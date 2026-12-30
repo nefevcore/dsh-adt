@@ -126,6 +126,54 @@ test('adt_log_read: severity/object notes and top clamp stay honest', async () =
   await assert.rejects(() => by.get('adt_log_read')!.execute({}, exec));
 });
 
+test('adt_log_read: trace list + analysis detail against the mock', async () => {
+  const by = tools();
+  const list = await by.get('adt_log_read')!.execute({ source: 'trace' }, exec);
+  assert.equal(list.source, 'trace');
+  assert.equal(list.mode, 'list');
+  assert.equal(list.count, 1);
+  const first = list.entries[0]!;
+  assert.equal(first.id, '0123456789ABCDEF0123456789ABCDEF');
+  assert.equal(first.severity, undefined);
+  assert.match(String(first.message), /Trace ZCL_DEMO/);
+  assert.equal((first.extra as Record<string, unknown>).processType, 'dialog');
+
+  const detail = await by.get('adt_log_read')!.execute({ source: 'trace', id: first.id }, exec);
+  assert.equal(detail.mode, 'detail');
+  assert.equal(detail.detail.view, 'hitlist');
+  const hitEntries = detail.detail.entries as Array<Record<string, unknown>>;
+  assert.equal(hitEntries.length, 2);
+  assert.equal(hitEntries[0]!.program, 'ZCL_DEMO==============CP');
+  assert.equal(hitEntries[0]!.grossTime, 3000);
+
+  const stmt = await by.get('adt_log_read')!.execute({ source: 'trace', id: first.id, view: 'statements' }, exec);
+  assert.equal(stmt.detail.view, 'statements');
+
+  const none = await by.get('adt_log_read')!.execute({ source: 'trace', user: 'NOBODY' }, exec);
+  assert.equal(none.count, 0);
+  assert.match(String(none.note), /record and keep a trace/);
+});
+
+test('adt_log_read: sqlm list parses aggregated + nonAggregated entries', async () => {
+  const by = tools();
+  const res = await by.get('adt_log_read')!.execute({ source: 'sqlm' }, exec);
+  assert.equal(res.source, 'sqlm');
+  assert.equal(res.mode, 'list');
+  assert.equal(res.count, 2);
+  assert.equal(res.entries[0]!.id, 'SQLM_MOCK_1');
+  assert.equal((res.entries[0]!.extra as Record<string, unknown>).bucket, 'aggregatedData');
+  assert.equal((res.entries[1]!.extra as Record<string, unknown>).bucket, 'nonAggregatedData');
+
+  const one = await by.get('adt_log_read')!.execute({ source: 'sqlm', top: 1 }, exec);
+  assert.equal(one.count, 1);
+  assert.match(String(one.note), /showing 1 of 2/);
+
+  // No detail form for SQLM; severity is not applicable with a note.
+  await assert.rejects(() => by.get('adt_log_read')!.execute({ source: 'sqlm', id: 'X' }, exec), /no detail form/);
+  const sev = await by.get('adt_log_read')!.execute({ source: 'sqlm', severity: 'error' }, exec);
+  assert.match(String(sev.note), /has no severity levels/);
+});
+
 test('adt_execute: runs programs and classrun classes; policy kill switch works', async () => {
   const by = tools();
   const prog = await by.get('adt_execute')!.execute({ kind: 'PROG', name: 'ZPROG_DEMO' }, exec);

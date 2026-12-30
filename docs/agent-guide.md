@@ -190,7 +190,11 @@ For OData/ICF failures with NO dump, use `adt_log_read {source:"gateway"}`
 `'<type>/<transactionId>'` or BOTH `type` and `transactionId`: service info,
 exceptions, source excerpt, call stack). Both sources share one return shape
 `{source, mode, count, note?, entries[], detail?}` — a unified log / error
-entry point (trace / SQLM sources are planned).
+entry point. Two more sources use the same shape: `adt_log_read {source:"trace"}`
+(ABAP profiler / ST12 traces — list without `id`, analysis with `id` and
+`view: "hitlist"|"statements"|"dbAccesses"`) and `adt_log_read {source:"sqlm"}`
+(SQL Monitor snapshot/marker data; an empty snapshot set is an empty list with
+a note). Application log (SLG1) and system log (SM21) are not sources yet.
 
 ## Live debugging (when reading is not enough)
 

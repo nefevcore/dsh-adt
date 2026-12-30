@@ -763,6 +763,59 @@ function hGatewayErrorDetail({ res, path }) {
   </errorlog:callStack>
 </errorlog:errorEntry>`));
 }
+// ---- Runtime traces (ST12 / ABAP profiler) + SQL Monitor (SQLM) ----
+const TRACE_ID = '0123456789ABCDEF0123456789ABCDEF';
+const TRACE_DETAIL_RE = /^\/runtime\/traces\/abaptraces\/([A-Fa-f0-9]{32})\/(hitlist|statements|dbAccesses)$/;
+function hTraceList({ res, url }) {
+    const user = url.searchParams.get('user');
+    const top = Number(url.searchParams.get('$top') ?? 0);
+    const all = [
+        {
+            id: TRACE_ID,
+            title: 'Trace ZCL_DEMO (profile run)',
+            summary: 'ABAP profiler trace for ZCL_DEMO',
+            updated: '2026-12-30T03:00:00Z',
+            startTime: '2026-12-30T02:59:58Z',
+            endTime: '2026-12-30T03:00:00Z',
+            duration: '4200',
+            user: 'DEVELOPER',
+        },
+    ].filter((t) => !user || t.user.toUpperCase() === user.toUpperCase());
+    const page = top > 0 ? all.slice(0, top) : all;
+    res.setHeader('Content-Type', 'application/atom+xml;type=feed');
+    const entries = page
+        .map((t) => `  <atom:entry>
+    <atom:id>/sap/bc/adt/runtime/traces/abaptraces/${t.id}</atom:id>
+    <atom:title>${t.title}</atom:title>
+    <atom:summary>${t.summary}</atom:summary>
+    <atom:updated>${t.updated}</atom:updated>
+    <atom:author><atom:name>${t.user}</atom:name></atom:author>
+    <atom:link href="/sap/bc/adt/runtime/traces/abaptraces/${t.id}/hitlist"/>
+    <atom:content><trace startTime="${t.startTime}" endTime="${t.endTime}" duration="${t.duration}" processType="dialog" objectType="program" status="finished"/></atom:content>
+  </atom:entry>`)
+        .join('\n');
+    res.end(`<?xml version="1.0" encoding="UTF-8"?>\n<atom:feed xmlns:atom="http://www.w3.org/2005/Atom">\n  <atom:title>ABAP Traces</atom:title>\n${entries}\n</atom:feed>`);
+}
+function hTraceDetail({ res, path }) {
+    const m = TRACE_DETAIL_RE.exec(path);
+    if (!m || m[1].toUpperCase() !== TRACE_ID) {
+        res.statusCode = 404;
+        res.setHeader('Content-Type', 'application/xml');
+        res.end(errorXml(`Trace ${m?.[1] ?? '?'} does not exist`));
+        return;
+    }
+    const tool = m[2];
+    res.setHeader('Content-Type', 'application/xml');
+    if (tool === 'hitlist') {
+        res.end(adtXml(`<hitlist totalTime="4200">\n  <entry program="ZCL_DEMO==============CP" event="METHOD" line="14" grossTime="3000" netTime="2500" calls="1" percentage="71.4"/>\n  <entry program="ZCL_DEMO==============CP" event="METHOD" line="22" grossTime="1200" netTime="1100" calls="2" percentage="28.6"/>\n</hitlist>`));
+        return;
+    }
+    res.end(adtXml(`<${tool} traceId="${TRACE_ID}"/>`));
+}
+function hSqlmData({ res }) {
+    res.setHeader('Content-Type', 'application/vnd.sap.bc.adt.tools.sqlm.marker.v1+xml');
+    res.end(adtXml(`<sqlmMarker:sqlmAdtData xmlns:sqlmMarker="http://www.sap.com/sqlm/marker">\n  <sqlmMarker:aggregatedData>\n    <sqlmMarker:entry id="SQLM_MOCK_1" snapshot="MOCK_SNAP_1" sourceName="ALL" objectType="SQLM" title="Mock aggregated SQLM entry" executions="3" totalTimeMs="42"/>\n  </sqlmMarker:aggregatedData>\n  <sqlmMarker:nonAggregatedData>\n    <sqlmMarker:entry id="SQLM_MOCK_2" snapshot="MOCK_SNAP_1" sourceName="ALL" title="Mock non-aggregated SQLM entry" table="SFLIGHT" statement="SELECT * FROM sflight" executions="1" totalTimeMs="7"/>\n  </sqlmMarker:nonAggregatedData>\n</sqlmMarker:sqlmAdtData>`));
+}
 // ---- Quickfixes ----
 const QUICKFIX_URI = '/sap/bc/adt/quickfixes/mockfix';
 function hQuickfixEvaluation({ res }) {
@@ -1907,6 +1960,10 @@ const ROUTES = [
     // Gateway error log
     { method: 'GET', match: (c) => c.path === '/gw/errorlog', handler: hGatewayErrorList },
     { method: 'GET', match: (c) => GATEWAY_ERROR_RE.test(c.path), handler: hGatewayErrorDetail },
+    // Runtime traces + SQL Monitor
+    { method: 'GET', match: (c) => c.path === '/runtime/traces/abaptraces', handler: hTraceList },
+    { method: 'GET', match: (c) => TRACE_DETAIL_RE.test(c.path), handler: hTraceDetail },
+    { method: 'GET', match: (c) => c.path === '/sqlm/data', handler: hSqlmData },
     // Quickfixes (evaluate + apply)
     { method: 'POST', csrf: true, match: (c) => c.path === '/quickfixes/evaluation', handler: hQuickfixEvaluation },
     { method: 'POST', csrf: true, match: (c) => c.path === QUICKFIX_URI.replace('/sap/bc/adt', ''), handler: hQuickfixApply },

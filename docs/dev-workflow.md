@@ -17,7 +17,7 @@
 | 5 | **屏幕的硬约束** | 经典 Dynpro 屏幕不走 ADT REST（SAP 未开放 Screen Painter）→ SE51/SAP GUI 人工绘制。纯代码可达的替代：选择屏幕（`PARAMETERS`/`SELECT-OPTIONS`）、ALV（`CL_SALV_TABLE`）；文本元素可读（`adt_object_read {part:'textelements'}`，写侧待真实系统验证） |
 | 6 | **写码前影响分析** | 改已有对象先 `adt_where_used`；同传输共变的对象用 `adt_cochange` 排回归/评审范围；编辑走 OCC 三段式 read→edit（baseHash 冲突检测），支持方法级手术与 sourceFile 本地文件推送 |
 | 7 | **激活前语法检查** | `adt_check` 独立于激活可先跑（秒级反馈，未激活也能查） |
-| 8 | **测试维度与失败回路** | Unit/ATC 之外：`adt_execute`（真跑）、`adt_data_preview`（数据验证，读侧敏感表黑名单前置）、`adt_log_read {source:'dump'}`（ST22 排障：无 id=列表 / 带 id=详情）、`adt_log_read {source:'gateway'}`（OData/ICF 失败看网关错误日志）、**`adt_debug`**（标准 ADT REST 调试器：断点/监听/单步/栈/变量，一个工具九个 action）；失败沿回路返工，而非线性走完 |
+| 8 | **测试维度与失败回路** | Unit/ATC 之外：`adt_execute`（真跑）、`adt_data_preview`（数据验证，读侧敏感表黑名单前置）、`adt_log_read {source:'dump'}`（ST22 排障：无 id=列表 / 带 id=详情）、`adt_log_read {source:'gateway'}`（OData/ICF 失败看网关错误日志）、`adt_log_read {source:'trace'}`（ST12 跟踪列表/分析）、`adt_log_read {source:'sqlm'}`（SQL Monitor 快照）、**`adt_debug`**（标准 ADT REST 调试器：断点/监听/单步/栈/变量，一个工具九个 action）；失败沿回路返工，而非线性走完 |
 | 9 | **释放 = 人工** | 客户端具备 release 能力但**刻意不设工具**（责任与审计边界）；释放前用 versions/diff 复核、`adt_transports {number}` 终检请求内容 |
 
 ## 工具 → 阶段映射（37 个全部入图）

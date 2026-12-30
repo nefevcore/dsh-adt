@@ -1,6 +1,6 @@
 # 日志 / 错误统一读取入口分析（`adt_log_read`）— 2026-12-30
 
-> 状态：**分析方案（零代码改动）**。回应风栗 11:20 的提问：「是否可创建 `adt_(log/error)_read`，来将各种错误或日志合并到一个文件中处理」。
+> 状态：**Phase A / v1.1 已实施**（2026-12-30；`adt_log_read {source:'dump'|'gateway'|'trace'|'sqlm'}`，工具数保持 37）+ 分析底稿。回应风栗 11:20 的提问：「是否可创建 `adt_(log/error)_read`，来将各种错误或日志合并到一个文件中处理」。
 > 底稿：`docs/toolset-consolidation.md`（其中 O1 提出 `adt_dumps` + `adt_gateway_errors` → `adt_error_log`）、
 > `docs/tool-reference.md` §8a/§15、`docs/abap-atlas-capability-gap.md` §3.10（J1–J6）；
 > 真机探测：deloitte-kic（S4C，`https://180.167.68.213:44304`，client 100，user 168013，2026-12-30），探测脚本 `.research/probe-log-sources.mjs` / `.research/probe-log-sources2.mjs`（只读 GET + data_preview，未写任何对象）。
@@ -201,3 +201,11 @@ adt_gateway_errors  → adt_log_read {source:'gateway', user?, from?, to?, top?,
 2. **Phase A（v1，S–M）**：实现 `adt_log_read {source:'dump'|'gateway'}`，把 `adt_dumps` / `adt_gateway_errors` 收进来（旧名退役 + migration）；沿用现有 client 方法与解析、满页判定、详情三视图、服务缺失文案；单测/文档/pin 同步；`pnpm test` 绿。
 3. **Phase B（v1.1，M）**：加 `source:'trace'`（Atom list）与 `source:'sqlm'`（marker XML，空快照=空清单+note）——不加新工具。
 4. 暂缓：`applog`（先评估是否值得走桥 + 白名单 FM 审批）、`syslog`（无接口，不做）、`targetFile` 落盘（按需 P2）。
+
+---
+
+## 6. 实施状态（2026-12-30）
+
+- **Phase A（v1）已落地**：`adt_log_read {source:'dump'|'gateway'}`，原 `adt_dumps` + `adt_gateway_errors` 退役（`REMOVED_LOG_GROUP_TOOLS` + `CONSOLIDATION_MIGRATION`）；统一返回结构，dump 三视图/回退/8k raw 截断、gateway type+transactionId/详情、满页多取一行、`severity`/`object` 说明 note。kic 真机：dump 列表/详情（formatted 8k 截断、default sections=7）、gateway 空 feed 返回 count 0。
+- **v1.1（trace / sqlm）已落地**：`source:'trace'`（`/runtime/traces/abaptraces` Atom feed + `/{id}/{hitlist|statements|dbAccesses}` 分析，hitlist entry 属性解析；空 feed 返回 count 0 + 提示先在 ST12 录制并保留）；`source:'sqlm'`（`/sqlm/data` marker XML 的 `aggregatedData`/`nonAggregatedData` 子元素映射；空快照返回 count 0 + 提示先跑 SQLM 并保留快照）。mock 覆盖 list/detail/分页/空/错误路径；kic 真机两个源当前均 200 空（trace 无文件、SQLM 无快照），均如实返回空 entries + note。
+- **未做**：`applog`（SLG1，需日志 API/白名单 FM，暂缓）、`syslog`（SM21，不可达，不做）、`targetFile` NDJSON 落盘（P2，默认不做）。
