@@ -257,6 +257,24 @@ const ROWS: readonly TypeRegistryRow[] = [
   },
   // --- P3: RAP --------------------------------------------------------------
   {
+    type: 'DDLA', adtType: 'DDLA/ADF', uriPrefix: '/sap/bc/adt/ddic/ddla/sources/',
+    label: 'CDS annotation definition', phase: 3,
+    editMode: 'source',
+    // REAL-SYSTEM EVIDENCE (deloitte-kic S4C, 2026-12-30): metadata read
+    // negotiates application/vnd.sap.adt.ddic.ddla.v1+xml; source/main answers
+    // text/plain (ABAPCATALOG, 422 lines). Write/delete are NOT provided:
+    // creating an annotation definition needs S_DDLACRUD and Eclipse is the
+    // documented path for both versions.
+    activates: 'ddic',
+    verbs: {
+      write: { status: 'no', note: 'Annotation definitions are read-only via ADT — create them in Eclipse (write requires S_DDLACRUD).' },
+      edit: { status: 'no', note: 'Read-only — edit annotation definitions in Eclipse.' },
+      delete: { status: 'no', note: 'Read-only — delete annotation definitions in Eclipse.' },
+      read: { status: 'yes' },
+    },
+    note: 'read-only: source/main text/plain + metadata ddic.ddla.v1+xml (8.16 / ABAP 7.53+).',
+  },
+  {
     type: 'BDEF', adtType: 'BDEF/BDO', uriPrefix: '/sap/bc/adt/bo/behaviordefinitions/',
     label: 'Behavior definition', phase: 3,
     editMode: 'source',
@@ -286,7 +304,12 @@ const ROWS: readonly TypeRegistryRow[] = [
     activates: 'publish',
     note: 'Create needs bindingType (ODATA V2 / ina_v1 / sql1) + serviceDefinition; activate = publish.',
     verbs: {
-      write: { status: 'planned', phase: 3 }, read: { status: 'planned', phase: 3 },
+      write: { status: 'planned', phase: 3 },
+      // REAL-SYSTEM EVIDENCE (deloitte-kic S4C, 2026-12-30): read negotiates
+      // application/vnd.sap.adt.businessservices.servicebinding.v2+xml (bare —
+      // a charset parameter 406s); the document carries srvb:published /
+      // srvb:bindingCreated / srvb:allowedAction.
+      read: { status: 'yes' },
       edit: { status: 'planned', phase: 3 }, // 🟡 in the plan: structured patch of binding/service-definition refs
       delete: { status: 'planned', phase: 3 },
     },

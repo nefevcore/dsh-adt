@@ -337,5 +337,19 @@ export const ENDPOINTS = {
    */
   keywordDoc: (family: string, query?: AdtQueryParams) =>
     `${ADT_BASE}/docu/${encodeURIComponent(family)}/langu${toQuery(query)}`,
+
+  // --- B1 additions (RAP / service bindings / annotation definitions) -------
+
+  /** Service binding types (F12; nameditem XML, `name`/`description`/`data` children). */
+  bindingTypes: (query?: AdtQueryParams) =>
+    `${ADT_BASE}/businessservices/bindings/bindingtypes${toQuery(query)}`,
+
+  /** One service binding document (F13 read; `servicebinding.v2+xml`). */
+  serviceBinding: (name: string, query?: AdtQueryParams) =>
+    `${ADT_BASE}/businessservices/bindings/${encodeURIComponent(name.toLowerCase())}${toQuery(query)}`,
+
+  /** BDEF validation (F9; POST saved source, query objname/description/packagename). */
+  bdefValidation: (query?: AdtQueryParams) =>
+    `${ADT_BASE}/bo/behaviordefinitions/validation${toQuery(query)}`,
 } as const;
 

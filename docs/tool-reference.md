@@ -312,6 +312,7 @@ ABAP 代码在线调试闭环，**一个工具九个 action**。先 `setBreakpoi
 ### adt_keyword_doc 🔒
 版本内语言文档（C9）：查 ABAP 关键字/语句帮助（默认家族 `abap`）以及 CDS/DCL 家族（`dcl`/`ddl`/`ddla`/`ddlx`/`dras`）。
 - **入参**：`query`（必填）、`family`（默认 abap）、`topic`（读上一条列出的条目）、`language`、`destination`。
+- **收敛备料**：日后可并入 `adt_element_info`（元素/文档查询族）或 `adt_call`。
 - **返回**：`family, query, topic?, title?, text, truncated?`（HTML 去标签后的纯文本 + 标题）。
 - **备注**：7.5x 的 dcl/ddl 家族可能 405（服务未激活），错误如实给出。
 
@@ -320,17 +321,30 @@ ABAP 代码在线调试闭环，**一个工具九个 action**。先 `setBreakpoi
 - **入参**：`type, name, objectUri?`, `line, column, source?`, `fullName?`, `destination`。
 - **返回**：`mode(position|fullName), name?, elementType?, properties{}, empty, note?`。位置什么都描述不了时 `empty: true`（判决，非失败）。
 - **协议**：POST `/sap/bc/adt/abapsource/codecompletion/elementinfo?uri=<uri>#start=<line>,<column>`，body 为源码；按全名用 `?fullname=`。
+- **收敛备料**：日后可并入 `adt_object_read` 的新 `part`（元素定位）或与 `adt_keyword_doc` 合成一个「元素/文档」查询面。
 
 ### adt_format 🔒
 服务端 ABAP 美化器（I7），**只读**（只返回格式化文本，不写回；写回用 `adt_object_edit`）。
 - **入参**：`source`（格式化手中文本）或 `type`+`name`（读对象 ACTIVE 源码）；`destination`。
 - **返回**：`via(source|object), name?, changed, inputLines, outputLines, source`。
 - **协议**：POST `/sap/bc/adt/abapsource/prettyprinter`，`text/plain`。
+- **收敛备料**：日后可并入 `adt_object_edit`/`adt_object_write` 的 `pretty: true` 参数（只做格式化预览时保留只读形态）。
 
 ### adt_call 🔒
 任意只读 GET 逃生口（A4）：调 `/sap/bc/adt/` 下尚无专用工具的 GET 资源；只允许 GET（不可能经此写入）；`datapreview` 与 `$batch` 路径被拒绝（走 `adt_data_preview` / `adt_batch`）。
 - **入参**：`path`（必填，以 `/sap/bc/adt/` 开头，可带查询串）、`accept?`、`maxBytes?`（默认 50000，钳 1000–500000）、`destination`。
 - **返回**：`path, status, contentType?, bytes, truncated, body`。
+- **收敛备料**：收敛时可作为唯一通用只读逃生口保留，或与 `adt_batch` 的只读 GET 面合并。
+
+## 13. B1 RAP 补全（并入现有工具，不新增工具）— 2026-12-30
+
+> 全部纯 ADT、只读/校验边界；均在 deloitte-kic（S4C）真机实测（5/5 通过）。本轮**不新增工具**，只扩现有参数/类型矩阵，便于日后收敛。
+
+- **F12 服务绑定类型**：`adt_object_types {bindingTypes:true}` → `{bindingTypeCount, bindingTypes[{name, description, data}]}`；S4C 返回 6 行（INA、ODATA V2/V4、SQL）。协议 GET `/businessservices/bindings/bindingtypes`（nameditem，子元素 name/description/data）。**收敛备料**：保留在 `adt_object_types`（发现面）；不再单开工具。
+- **F11 CDS 注解定义（DDLA）读**：类型矩阵新增 `DDLA`（`DDLA/ADF`，只读；`adt_object_read {type:'DDLA', name:'ABAPCATALOG'}`）；metadata Accept `application/vnd.sap.adt.ddic.ddla.v1+xml`，源码 `source/main` text/plain。写/改/删矩阵为 `no`（需 `S_DDLACRUD`，走 Eclipse）。**收敛备料**：并入 `adt_object_read` 类型矩阵。
+- **F9 BDEF 校验 / BO 结构**：`adt_object_read {type:'BDEF', name, part:'boStructure'}`（源码解析出 `entity/alias/operations[]`）；`part:'validation'`（POST 已保存源码到 `/bo/behaviordefinitions/validation?objname=&description=&packagename=`，支持 `targetName` 校验新名字；现有名字会如实答 `already exists`；读-only dry-run，无策略写门，也不写对象）。**收敛备料**：作为 `adt_object_read` 的只读 part，不单开单独的 CDS 工具。
+- **F13 服务绑定（SRVB）读**：类型矩阵 `SRVB` 的 read 从 planned 置 yes；`adt_object_read {type:'SRVB', name}` 走 `servicebinding.v2+xml`（Accept 必须不带 `; charset`，否则 406），返回 XML + `published/bindingCreated/allowedAction`。写/改/删仍为 planned（F13 创建/发布/撤销/网关清理待下一批，需 $TMP 建对象并清理）。
+- **B1 尚未做（记入下一批）**：F10 RAP 处理器骨架（behaviorPool + lhc 生成器，写对象）、F13 SRVB 创建/发布/撤销与网关清理（写对象/需清理）、F2/F3 CDS 依赖与字段信息（dci 参数待真机确认）。
 
 ## 附：权限策略的 per-destination 语义
 

@@ -2243,6 +2243,43 @@ function hAtcVariants({ res }: RequestCtx): void {
   );
 }
 
+function hBindingTypes({ res }: RequestCtx): void {
+  res.setHeader('Content-Type', 'application/xml; charset=utf-8');
+  res.end(
+    adtXml(
+      `<nameditem:namedItemList xmlns:nameditem="http://www.sap.com/adt/nameditem">` +
+        `<nameditem:totalItemCount>3</nameditem:totalItemCount>` +
+        `<nameditem:namedItem><nameditem:name>INA</nameditem:name><nameditem:description>0</nameditem:description><nameditem:data>INA</nameditem:data></nameditem:namedItem>` +
+        `<nameditem:namedItem><nameditem:name>ODATA</nameditem:name><nameditem:description>0</nameditem:description><nameditem:data>ODATA V2</nameditem:data></nameditem:namedItem>` +
+        `<nameditem:namedItem><nameditem:name>ODATA</nameditem:name><nameditem:description>1</nameditem:description><nameditem:data>ODATA V4</nameditem:data></nameditem:namedItem>` +
+        `</nameditem:namedItemList>`,
+    ),
+  );
+}
+
+async function hBdefValidation({ res, req }: RequestCtx): Promise<void> {
+  await readBody(req);
+  res.setHeader('Content-Type', 'application/vnd.sap.as+xml; charset=utf-8; dataname=com.sap.adt.StatusMessage');
+  res.end(
+    adtXml(
+      `<asx:abap version="1.0" xmlns:asx="http://www.sap.com/abapxml"><asx:values><DATA>` +
+        `<SEVERITY>OK</SEVERITY><SHORT_TEXT/><LONG_TEXT/></DATA></asx:values></asx:abap>`,
+    ),
+  );
+}
+
+function hSrvbGet({ res, path }: RequestCtx): void {
+  const name = path.slice('/businessservices/bindings/'.length).toLowerCase();
+  res.setHeader('Content-Type', 'application/vnd.sap.adt.businessservices.servicebinding.v2+xml; charset=utf-8');
+  res.end(
+    `<?xml version="1.0" encoding="utf-8"?>` +
+      `<srvb:serviceBinding xmlns:srvb="http://www.sap.com/adt/ddic/ServiceBindings" xmlns:adtcore="${NS_ADT}" ` +
+      `adtcore:name="${xmlEscape(name.toUpperCase())}" srvb:published="false" srvb:bindingCreated="true" srvb:allowedAction="PUBLISH">` +
+      `<srvb:services srvb:name="ZSRVD_DEMO"/><srvb:binding srvb:type="ODATA" srvb:version="V2" srvb:category="0"/>` +
+      `</srvb:serviceBinding>`,
+  );
+}
+
 function hKeywordDoc({ res, url, path }: RequestCtx): void {
   const family = /^\/docu\/([^/]+)\/langu$/.exec(path)?.[1] ?? 'abap';
   const query = url.searchParams.get('query') ?? url.searchParams.get('dclLanguageHelpId') ?? '';
@@ -2346,6 +2383,10 @@ const ROUTES: Route[] = [
   { method: 'POST', csrf: true, match: (c) => c.path === '/abapsource/codecompletion/elementinfo', handler: hElementInfo },
   { method: 'GET', match: (c) => c.path === '/atc/variants', handler: hAtcVariants },
   { method: 'GET', match: (c) => /^\/docu\/[^/]+\/langu$/.test(c.path), handler: hKeywordDoc },
+  // B1 routes (RAP / service bindings)
+  { method: 'GET', match: (c) => c.path === '/businessservices/bindings/bindingtypes', handler: hBindingTypes },
+  { method: 'POST', csrf: true, match: (c) => c.path === '/bo/behaviordefinitions/validation', handler: hBdefValidation },
+  { method: 'GET', match: (c) => c.path.startsWith('/businessservices/bindings/'), handler: hSrvbGet },
   // Version history / node structure
   { method: 'GET', match: (c) => c.path.endsWith('/source/main/versions'), handler: hVersions },
   { method: 'GET', match: (c) => c.path === '/repository/nodestructure', handler: hNodeStructure },

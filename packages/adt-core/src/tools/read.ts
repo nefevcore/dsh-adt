@@ -109,6 +109,55 @@ export function outlineOf(source: string): OutlineSymbol[] {
   return out;
 }
 
+/** One entity of a RAP behavior definition (F9 BO structure). */
+export interface BoEntity {
+  entity: string;
+  alias?: string;
+  operations: string[];
+}
+
+/**
+ * Local BO structure of a BDEF source (F9 fallback/implementation):
+ * `define behavior for <Entity> [alias <Alias>]` blocks and their enabled
+ * standard operations (create/update/delete/read/lock/authorization).
+ */
+export function boStructureOf(source: string): BoEntity[] {
+  const out: BoEntity[] = [];
+  const lines = source.split('\n');
+  for (let i = 0; i < lines.length; i++) {
+    const code = lines[i]!.replace(/".*$/, '').trim();
+    const head = /^define\s+behavior\s+for\s+([A-Za-z0-9_\/]+)(?:\s+alias\s+([A-Za-z0-9_]+))?/i.exec(code);
+    if (!head) continue;
+    const entity: BoEntity = { entity: head[1]!, alias: head[2], operations: [] };
+    const opsText: string[] = [];
+    let j = i;
+    let depth = 0;
+    let started = false;
+    while (j < lines.length) {
+      const lineCode = lines[j]!.replace(/".*$/, '');
+      opsText.push(lineCode);
+      const opens = (lineCode.match(/\{/g) ?? []).length;
+      const closes = (lineCode.match(/\}/g) ?? []).length;
+      if (opens > 0) started = true;
+      depth += opens - closes;
+      if (started && depth <= 0) break;
+      j++;
+    }
+    const body = opsText.join(' ').replace(/^[^{]*\{/, '').replace(/\}.*$/, '');
+    const seen = new Set<string>();
+    for (const m of body.matchAll(/\b(create|update|delete|read|lock|authorization)\b/gi)) {
+      const op = m[1]!.toLowerCase();
+      if (!seen.has(op)) {
+        seen.add(op);
+        entity.operations.push(op);
+      }
+    }
+    out.push(entity);
+    i = j;
+  }
+  return out;
+}
+
 function readPresentationMeta(value: { name: string; type: string; source: string }): ReadMeta | null {
   const source = value.source ?? '';
   const rawLines = source.split('\n');
@@ -186,6 +235,9 @@ export function readTools(deps: ToolDeps, ctx?: ToolHost) {
         type: 'string',
         description: "Source version: 'active', 'inactive', 'saved'/'latest' (current source), or a historical version id from adt_object_versions.",
       },
+      description: { type: 'string', description: "part:'validation' — BDEF description for the validation dry-run (defaults to the object's metadata description)." },
+      packageName: { type: 'string', description: "part:'validation' — BDEF package (defaults to the object's package or $TMP)." },
+      targetName: { type: 'string', description: "part:'validation' — validate the saved source under a NEW name (pre-create dry-run); defaults to the object's own name (an existing name answers 'already exists')." },
       ...DESTINATION_PARAM,
     },
     output: {
@@ -240,6 +292,23 @@ export function readTools(deps: ToolDeps, ctx?: ToolHost) {
             },
           },
           versionLabel: { type: 'string', description: 'The source version that was read when `version` selected one.' },
+          boStructure: {
+            type: 'array',
+            description: "part:'boStructure' — RAP behavior-definition entities and enabled standard operations.",
+            items: {
+              type: 'object', additionalProperties: false,
+              properties: {
+                entity: { type: 'string', required: true },
+                alias: { type: 'string' },
+                operations: { type: 'array', required: true, items: { type: 'string' } },
+              },
+            },
+          },
+          validation: {
+            type: 'object',
+            description: "part:'validation' — BDEF validation dry-run result.",
+            additionalProperties: true,
+          },
         },
       },
       render: (_args, value) => {
@@ -337,8 +406,54 @@ export function readTools(deps: ToolDeps, ctx?: ToolHost) {
           outline,
         };
       }
+      if (part === 'boStructure') {
+        const bdefSource = (await entry.client.readSource(ref.uri, { signal: exec.signal })).source;
+        const boStructure = boStructureOf(bdefSource);
+        return {
+          uri: ref.uri,
+          name: ref.name,
+          type: ref.type,
+          source: '',
+          startLine: 1,
+          endLine: 0,
+          totalLines: bdefSource.endsWith('\n') ? bdefSource.split('\n').length - 1 : bdefSource.split('\n').length,
+          boStructure,
+        };
+      }
+      if (part === 'validation') {
+        if (category !== 'BDEF') {
+          throw new Error(`adt_read_object: part 'validation' is implemented for BDEF only (got ${category || ref.type})`);
+        }
+        const bdefSource = (await entry.client.readSource(ref.uri, { signal: exec.signal })).source;
+        let meta: Record<string, string> = {};
+        try {
+          meta = await entry.client.getObjectMetadata(ref.uri, { type: ref.type, signal: exec.signal });
+        } catch {
+          // metadata is only a description/package fallback; validation can still use the args
+        }
+        const descArg = (args as Record<string, unknown>).description;
+        const pkgArg = (args as Record<string, unknown>).packageName;
+        const targetArg = (args as Record<string, unknown>).targetName;
+        const validation = await entry.client.validateBdef({
+          name: (typeof targetArg === 'string' && targetArg) || ref.name,
+          description: (typeof descArg === 'string' && descArg) || meta['description'] || ref.name,
+          packageName: (typeof pkgArg === 'string' && pkgArg) || meta['package'] || '$TMP',
+          source: bdefSource,
+          signal: exec.signal,
+        });
+        return {
+          uri: ref.uri,
+          name: ref.name,
+          type: ref.type,
+          source: '',
+          startLine: 1,
+          endLine: 0,
+          totalLines: bdefSource.endsWith('\n') ? bdefSource.split('\n').length - 1 : bdefSource.split('\n').length,
+          validation,
+        };
+      }
       if (part !== 'source') {
-        throw new Error(`adt_read_object: unknown part '${part}' (source, meta, outline or textelements)`);
+        throw new Error(`adt_read_object: unknown part '${part}' (source, meta, outline, boStructure, validation or textelements)`);
       }
 
       // ---- version selection (D3) -----------------------------------------

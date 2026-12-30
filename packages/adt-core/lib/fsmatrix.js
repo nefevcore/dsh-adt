@@ -49,6 +49,8 @@ function viaOf(verb, row) {
             return 'packageContent';
         if (row.editMode === 'none')
             return 'metadata';
+        if (row.editMode === 'binding')
+            return 'binding';
         return 'source';
     }
     // write / edit

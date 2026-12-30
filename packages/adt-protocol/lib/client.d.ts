@@ -441,6 +441,51 @@ export declare class AdtClient {
         family: string;
     }>;
     /**
+     * Service binding types (F12): nameditem list whose items carry child
+     * elements `name`, `description`, `data`. Verified on deloitte-kic S4C
+     * (6 rows: INA, ODATA V2/V4, SQL).
+     */
+    listBindingTypes(options?: {
+        signal?: AbortSignal;
+    }): Promise<Array<{
+        name: string;
+        description?: string;
+        data?: string;
+    }>>;
+    /**
+     * BDEF validation (F9): POST the saved behavior-definition source to
+     * `/bo/behaviordefinitions/validation?objname=&description=&packagename=`.
+     * Read-only dry run (no object is written). Verified on deloitte-kic S4C:
+     * 200 with SEVERITY=OK; missing objname/description is a 400 naming the
+     * missing parameter.
+     */
+    validateBdef(options: {
+        name: string;
+        description: string;
+        packageName?: string;
+        source: string;
+        signal?: AbortSignal;
+    }): Promise<{
+        severity?: string;
+        shortText?: string;
+        longText?: string;
+        ok: boolean;
+    }>;
+    /**
+     * Read one service binding document (F13 read). The on-prem resource
+     * rejects an Accept carrying `; charset=...` with 406 — send the bare
+     * media type. Returns the raw XML plus the parsed srvb attributes.
+     */
+    readSrvb(name: string, options?: {
+        signal?: AbortSignal;
+    }): Promise<{
+        name: string;
+        xml: string;
+        published?: string;
+        bindingCreated?: string;
+        allowedAction?: string;
+    }>;
+    /**
      * Arbitrary read-only GET under /sap/bc/adt (A4). Only GET is supported;
      * the caller (adt_call) enforces the path allowlist.
      */

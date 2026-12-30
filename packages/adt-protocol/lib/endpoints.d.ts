@@ -259,5 +259,11 @@ export declare const ENDPOINTS: {
      * POST-only on 7.5x backends.
      */
     readonly keywordDoc: (family: string, query?: AdtQueryParams) => string;
+    /** Service binding types (F12; nameditem XML, `name`/`description`/`data` children). */
+    readonly bindingTypes: (query?: AdtQueryParams) => string;
+    /** One service binding document (F13 read; `servicebinding.v2+xml`). */
+    readonly serviceBinding: (name: string, query?: AdtQueryParams) => string;
+    /** BDEF validation (F9; POST saved source, query objname/description/packagename). */
+    readonly bdefValidation: (query?: AdtQueryParams) => string;
 };
 //# sourceMappingURL=endpoints.d.ts.map

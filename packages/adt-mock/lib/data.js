@@ -345,6 +345,43 @@ ENDCLASS.`,
   </ttyp:key>
 </ttypes:tableType>`,
     },
+    {
+        uri: '/sap/bc/adt/bo/behaviordefinitions/zbdef_demo',
+        type: 'BDEF/BDO',
+        category: 'BDEF',
+        name: 'ZBDEF_DEMO',
+        description: 'Demo behavior definition',
+        packageName: 'ZPACK_DEMO',
+        masterLanguage: 'EN',
+        changedAt: NOW,
+        changedBy: 'DEMO',
+        source: `managed implementation in class zbp_demo unique;
+strict ( 2 );
+define behavior for ZBDEF_DEMO alias Demo
+{
+  create;
+  update;
+  delete;
+  read;
+}
+`,
+    },
+    {
+        uri: '/sap/bc/adt/ddic/ddla/sources/abapcatalog',
+        type: 'DDLA/ADF',
+        category: 'DDLA',
+        name: 'ABAPCATALOG',
+        description: 'Annotation definition ABAPCATALOG',
+        packageName: 'SABAP_DDIC',
+        masterLanguage: 'DE',
+        changedAt: NOW,
+        changedBy: 'SAP',
+        source: `@Scope:[#VIEW]
+annotation AbapCatalog {
+  buffering { status : String(20); }
+}
+`,
+    },
 ];
 export const DUMPS = [
     {

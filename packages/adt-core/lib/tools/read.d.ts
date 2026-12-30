@@ -27,5 +27,17 @@ export interface OutlineSymbol {
  * skipped (the structure itself is the symbol).
  */
 export declare function outlineOf(source: string): OutlineSymbol[];
+/** One entity of a RAP behavior definition (F9 BO structure). */
+export interface BoEntity {
+    entity: string;
+    alias?: string;
+    operations: string[];
+}
+/**
+ * Local BO structure of a BDEF source (F9 fallback/implementation):
+ * `define behavior for <Entity> [alias <Alias>]` blocks and their enabled
+ * standard operations (create/update/delete/read/lock/authorization).
+ */
+export declare function boStructureOf(source: string): BoEntity[];
 export declare function readTools(deps: ToolDeps, ctx?: ToolHost): import("../tooldef.js").DefinedTool[];
 //# sourceMappingURL=read.d.ts.map

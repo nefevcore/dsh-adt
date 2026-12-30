@@ -75,6 +75,7 @@ function viaOf(verb: FsVerb, row: TypeRegistryRow): string {
     if (row.structureKind) return 'structured';
     if (row.type === 'DEVC') return 'packageContent';
     if (row.editMode === 'none') return 'metadata';
+    if (row.editMode === 'binding') return 'binding';
     return 'source';
   }
   // write / edit

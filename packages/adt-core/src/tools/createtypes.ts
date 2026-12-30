@@ -41,7 +41,7 @@ export function creatableTypeTools(deps: ToolDeps) {
         'version supports (labels, max name lengths, URI templates, capabilities like create/validate per type — the answer to ' +
         '"which types can I create HERE"). WITH `name` + `type`: the per-type creation VALIDATION (server-side dry run BEFORE ' +
         'adt_write_object — catches name clashes, namespace and reserved-name violations; SEVERITY=ERROR means the create would fail). ' +
-        'Read-only — validation never writes.',
+        'Read-only — validation never writes. With `bindingTypes: true`: the service-binding type catalog (F12, `/businessservices/bindings/bindingtypes`).',
       parameters: {
         name: {
           type: 'string',
@@ -58,6 +58,10 @@ export function creatableTypeTools(deps: ToolDeps) {
           type: 'string',
           description: 'List mode: only types of this category (as reported by the catalog).',
         },
+        bindingTypes: {
+          type: 'boolean',
+          description: 'Service-binding types mode (F12): list binding types (name/description/data) instead of object types.',
+        },
         ...DESTINATION_PARAM,
       },
       output: {
@@ -66,6 +70,19 @@ export function creatableTypeTools(deps: ToolDeps) {
           additionalProperties: false,
 
           properties: {
+            bindingTypeCount: { type: 'integer' },
+            bindingTypes: {
+              type: 'array',
+              items: {
+                type: 'object',
+                additionalProperties: false,
+                properties: {
+                  name: { type: 'string', required: true },
+                  description: { type: 'string' },
+                  data: { type: 'string' },
+                },
+              },
+            },
             count: { type: 'integer' },
             types: {
               type: 'array',
@@ -97,6 +114,14 @@ export function creatableTypeTools(deps: ToolDeps) {
           },
         },
         render: (_args, value) => {
+          if (value.bindingTypes !== undefined) {
+            return text(
+              [
+                `Service binding types: ${value.bindingTypeCount ?? value.bindingTypes.length}`,
+                ...value.bindingTypes.map((b) => `- ${b.data ?? b.name}${b.name !== (b.data ?? b.name) ? ` (${b.name}${b.description ? `/${b.description}` : ''})` : ''}`),
+              ].join('\n'),
+            );
+          }
           if (value.validation !== undefined) {
             const v = value.validation;
             return text(
@@ -121,6 +146,12 @@ export function creatableTypeTools(deps: ToolDeps) {
       isConcurrencySafe: () => true,
       execute: async (args, exec) => {
         const entry = await registry.require(destinationOf(args), sessionCwd(exec));
+
+        // ---- service binding types (F12) -------------------------------------
+        if (args.bindingTypes === true) {
+          const bindingTypes = await entry.client.listBindingTypes({ signal: exec.signal });
+          return { bindingTypeCount: bindingTypes.length, bindingTypes };
+        }
 
         // ---- validate one planned creation ----------------------------------
         const name = optStr(args.name)?.trim();

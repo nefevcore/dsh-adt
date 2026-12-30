@@ -33,7 +33,7 @@ import {
   type FsVerb,
 } from '../fsmatrix.js';
 import { typeRegistryRow } from '../typeregistry.js';
-import { DESTINATION_PARAM, optStr, text, type ToolDeps } from './common.js';
+import { DESTINATION_PARAM, destinationOf, optStr, sessionCwd, text, type ToolDeps } from './common.js';
 import { renderStructure } from './structure.js';
 import type { RoutableTool } from './crud.js';
 
@@ -76,7 +76,7 @@ function renderReadSource(value: Record<string, unknown>): string {
 }
 
 export function fsOpsTools(deps: ToolDeps, tools: Map<string, RoutableTool>) {
-  void deps; // engines carry their own deps; the facade only routes
+  const { registry } = deps;
 
   const owner = (name: string): RoutableTool => {
     const tool = tools.get(name);
@@ -120,6 +120,25 @@ export function fsOpsTools(deps: ToolDeps, tools: Map<string, RoutableTool>) {
     'read:textelements': async (args, exec) =>
       owner('adt_read_textelements').execute(args as never, exec as never) as never,
     'read:metadata': frameworkPendingRouter('read:metadata'),
+    // read: service binding document (SRVB; servicebinding.v2+xml)
+    'read:binding': async (args, exec) => {
+      const entry = await registry.require(destinationOf(args), sessionCwd(exec));
+      const name = String(optStr(args.name) ?? '').toUpperCase();
+      const doc = await entry.client.readSrvb(name, { signal: (exec as { signal?: AbortSignal }).signal });
+      const lines = doc.xml.split('\n').length;
+      return {
+        uri: `/sap/bc/adt/businessservices/bindings/${name.toLowerCase()}`,
+        name,
+        type: 'SRVB/VB',
+        source: doc.xml,
+        startLine: 1,
+        endLine: lines,
+        totalLines: lines,
+        published: doc.published,
+        bindingCreated: doc.bindingCreated,
+        allowedAction: doc.allowedAction,
+      };
+    },
     // edit: structured RMW patches (properties/fixedValues/labels/messages/
     // description) — the owner chain (policy/lock/transport) runs unchanged.
     'edit:structured': async (args, exec) => {
@@ -176,18 +195,24 @@ export function fsOpsTools(deps: ToolDeps, tools: Map<string, RoutableTool>) {
     // to the textelements engine; 'meta' (D1) and 'outline' (D4) route
     // through the source-read engine, which serves those faces directly.
     const part = optStr(args.part) ?? 'source';
-    if (part !== 'source' && part !== 'textelements' && part !== 'meta' && part !== 'outline') {
-      throw new Error(`adt_object_read: unknown part '${part}' (source, textelements, meta or outline)`);
+    const PARTS = ['source', 'textelements', 'meta', 'outline', 'boStructure', 'validation'];
+    if (!PARTS.includes(part)) {
+      throw new Error(`adt_object_read: unknown part '${part}' (${PARTS.filter((p) => p !== 'source').join(', ')} or source)`);
     }
     if (part !== 'source' && verb !== 'read') {
       throw new Error(`adt_object_${verb}: part '${part}' is a read-only face (call adt_object_read with it)`);
     }
     const cell = fsCell(verb, row.type)!;
-    const via = part === 'textelements' ? 'textelements' : part === 'meta' || part === 'outline' ? 'source' : cell.via!;
+    const via =
+      part === 'textelements'
+        ? 'textelements'
+        : part === 'meta' || part === 'outline' || part === 'boStructure' || part === 'validation'
+          ? 'source'
+          : cell.via!;
     if (part === 'source' && cell.status !== 'yes') throw new Error(fsUnsupportedMessage(verb, row.type));
     // part 'textelements' bypasses the matrix cell (it is a PROG-only face);
-    // 'meta'/'outline' are read-only faces available for source-bearing
-    // types; their engine rejects what it cannot serve with a clear error.
+    // 'meta'/'outline'/'boStructure'/'validation' are read-only faces available
+    // for source-bearing types; their engine rejects what it cannot serve.
     const engine = engines[`${verb}:${via}`];
     if (!engine) frameworkPending(verb, row.type, via);
     const result = await engine!(args, exec);
@@ -267,11 +292,15 @@ export function fsOpsTools(deps: ToolDeps, tools: Map<string, RoutableTool>) {
         ...nameParam,
         part: {
           type: 'string',
-          description: "Which face to read: 'source' (default — source/typed JSON/package content by type), 'textelements' (PROG/REPT: textpool rows I/S/H), 'meta' (object metadata attributes), or 'outline' (declaration symbols with line numbers).",
+          description:
+            "Which face to read: 'source' (default — source/typed JSON/package content by type), 'textelements' (PROG/REPT: textpool rows I/S/H), 'meta' (object metadata attributes), 'outline' (declaration symbols with line numbers), 'boStructure' (BDEF: entities + enabled operations parsed from source), or 'validation' (BDEF: read-only validation dry-run of the saved source).",
         },
         version: { type: 'string', description: 'active | inactive | saved | latest.' },
         context: { type: 'boolean', description: 'CLAS/INTF (P2): dependency-contract prologue.' },
         method: { type: 'string', description: 'CLAS/INTF (P2): method-level read window.' },
+        description: { type: 'string', description: "part:'validation': BDEF description for the dry-run (default: object metadata description)." },
+        packageName: { type: 'string', description: "part:'validation': BDEF package for the dry-run (default: object package or $TMP)." },
+        targetName: { type: 'string', description: "part:'validation': validate the saved source under a NEW name (pre-create dry-run; defaults to the object name, which answers 'already exists' for an existing BDEF)." },
         raw: { type: 'boolean', description: 'Structured types: include the raw wire XML.' },
         ...DESTINATION_PARAM,
       },
@@ -315,6 +344,22 @@ export function fsOpsTools(deps: ToolDeps, tools: Map<string, RoutableTool>) {
               outline.length === 0
                 ? 'outline: no declarations found'
                 : outline.map((o) => `${'  '.repeat(o.level)}${o.kind} ${o.name} (line ${o.line})`).join('\n'),
+            );
+          }
+          if (Array.isArray(value.boStructure)) {
+            const bo = value.boStructure as Array<{ entity: string; alias?: string; operations: string[] }>;
+            return text(
+              bo.length === 0
+                ? 'boStructure: no define behavior blocks found'
+                : bo.map((e) => `- ${e.entity}${e.alias ? ` alias ${e.alias}` : ''}: ${e.operations.join(', ') || '(no standard operations)'}`).join('\n'),
+            );
+          }
+          if (value.validation !== undefined && typeof value.validation === 'object') {
+            const v = value.validation as { severity?: string; shortText?: string; longText?: string; ok?: boolean };
+            return text(
+              `BDEF validation: ${v.ok ? 'OK' : 'FAILED'}${v.severity ? ` (${v.severity})` : ''}` +
+                (v.shortText ? `\n${v.shortText}` : '') +
+                (v.longText ? `\n${v.longText}` : ''),
             );
           }
           const summary = typeof value.source === 'string'

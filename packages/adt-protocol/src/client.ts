@@ -1751,6 +1751,101 @@ export class AdtClient {
   }
 
   /**
+   * Service binding types (F12): nameditem list whose items carry child
+   * elements `name`, `description`, `data`. Verified on deloitte-kic S4C
+   * (6 rows: INA, ODATA V2/V4, SQL).
+   */
+  async listBindingTypes(
+    options: { signal?: AbortSignal } = {},
+  ): Promise<Array<{ name: string; description?: string; data?: string }>> {
+    const res = await this.request({
+      path: ENDPOINTS.bindingTypes(this.baseQuery()),
+      accept: 'application/vnd.sap.adt.nameditem.v1+xml, application/xml',
+      signal: options.signal,
+    });
+    const root = tryParseXml(res.text);
+    if (!root) return [];
+    const out: Array<{ name: string; description?: string; data?: string }> = [];
+    for (const item of children(root, 'namedItem')) {
+      const name = childText(item, 'name');
+      if (!name) continue;
+      out.push({
+        name,
+        description: childText(item, 'description') || undefined,
+        data: childText(item, 'data') || undefined,
+      });
+    }
+    return out;
+  }
+
+  /**
+   * BDEF validation (F9): POST the saved behavior-definition source to
+   * `/bo/behaviordefinitions/validation?objname=&description=&packagename=`.
+   * Read-only dry run (no object is written). Verified on deloitte-kic S4C:
+   * 200 with SEVERITY=OK; missing objname/description is a 400 naming the
+   * missing parameter.
+   */
+  async validateBdef(
+    options: { name: string; description: string; packageName?: string; source: string; signal?: AbortSignal },
+  ): Promise<{ severity?: string; shortText?: string; longText?: string; ok: boolean }> {
+    const params = this.baseQuery({
+      objname: options.name,
+      description: options.description,
+      packagename: options.packageName ?? '$TMP',
+    });
+    const res = await this.request({
+      method: 'POST',
+      path: ENDPOINTS.bdefValidation(params),
+      body: options.source,
+      contentType: 'text/plain',
+      accept: 'application/xml, */*',
+      stateful: true,
+      timeoutMs: 60_000,
+      signal: options.signal,
+    });
+    const root = tryParseXml(res.text);
+    if (!root) return { shortText: res.text.slice(0, 500), ok: true };
+    const data = findElement(root, 'DATA') ?? root;
+    const severity = childText(data, 'SEVERITY') ?? undefined;
+    return {
+      severity,
+      shortText: childText(data, 'SHORT_TEXT') || undefined,
+      longText: childText(data, 'LONG_TEXT') || undefined,
+      ok: !severity || (severity !== 'ERROR' && severity !== 'E'),
+    };
+  }
+
+  /**
+   * Read one service binding document (F13 read). The on-prem resource
+   * rejects an Accept carrying `; charset=...` with 406 — send the bare
+   * media type. Returns the raw XML plus the parsed srvb attributes.
+   */
+  async readSrvb(
+    name: string,
+    options: { signal?: AbortSignal } = {},
+  ): Promise<{
+    name: string;
+    xml: string;
+    published?: string;
+    bindingCreated?: string;
+    allowedAction?: string;
+  }> {
+    const res = await this.request({
+      path: ENDPOINTS.serviceBinding(name, this.baseQuery()),
+      accept: 'application/vnd.sap.adt.businessservices.servicebinding.v2+xml',
+      signal: options.signal,
+    });
+    const root = tryParseXml(res.text);
+    return {
+      name,
+      xml: res.text,
+      published: root ? attr(root, 'published') : undefined,
+      bindingCreated: root ? attr(root, 'bindingCreated') : undefined,
+      allowedAction: root ? attr(root, 'allowedAction') : undefined,
+    };
+  }
+
+  /**
    * Arbitrary read-only GET under /sap/bc/adt (A4). Only GET is supported;
    * the caller (adt_call) enforces the path allowlist.
    */
@@ -3413,6 +3508,9 @@ function metadataAccept(type: string | undefined): string {
     TABL: 'application/vnd.sap.adt.tables.v2+xml, application/vnd.sap.adt.tables.v1+xml',
     STRU: 'application/vnd.sap.adt.structures.v2+xml, application/vnd.sap.adt.structures.v1+xml',
     DEVC: 'application/vnd.sap.adt.packages.v2+xml, application/vnd.sap.adt.packages.v1+xml',
+    DDLA: 'application/vnd.sap.adt.ddic.ddla.v1+xml',
+    SRVB: 'application/vnd.sap.adt.businessservices.servicebinding.v2+xml',
+    BDEF: 'application/vnd.sap.adt.blues.v1+xml',
   };
   return map[cat] ?? 'application/xml';
 }

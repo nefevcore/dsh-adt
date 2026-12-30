@@ -265,5 +265,12 @@ export const ENDPOINTS = {
      * POST-only on 7.5x backends.
      */
     keywordDoc: (family, query) => `${ADT_BASE}/docu/${encodeURIComponent(family)}/langu${toQuery(query)}`,
+    // --- B1 additions (RAP / service bindings / annotation definitions) -------
+    /** Service binding types (F12; nameditem XML, `name`/`description`/`data` children). */
+    bindingTypes: (query) => `${ADT_BASE}/businessservices/bindings/bindingtypes${toQuery(query)}`,
+    /** One service binding document (F13 read; `servicebinding.v2+xml`). */
+    serviceBinding: (name, query) => `${ADT_BASE}/businessservices/bindings/${encodeURIComponent(name.toLowerCase())}${toQuery(query)}`,
+    /** BDEF validation (F9; POST saved source, query objname/description/packagename). */
+    bdefValidation: (query) => `${ADT_BASE}/bo/behaviordefinitions/validation${toQuery(query)}`,
 };
 //# sourceMappingURL=endpoints.js.map
