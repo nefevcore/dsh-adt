@@ -188,6 +188,37 @@ export function fsOpsTools(deps: ToolDeps, tools: Map<string, RoutableTool>) {
   }
 
   /**
+   * part:'elementInfo' CDS DDL path form (F3): GET /ddic/ddl/elementinfo with a
+   * qualified `<entity-or-source>.<field>` path (e.g. I_SALESORDERITEM.SalesOrder,
+   * ZADT_LHC_ROOT.Id, zadt_lhc_tab.id) or `$node.<field>` (rewritten to
+   * DDDDL_HIERARCHY.<field>). Optional CDS flags ride in `ddlFlags`.
+   */
+  async function readDdlElementInfo(args: Record<string, unknown>, exec: unknown): Promise<Record<string, unknown>> {
+    const signal = (exec as { signal?: AbortSignal }).signal;
+    const entry = await registry.require(destinationOf(args), sessionCwd(exec));
+    const ddlPath = optStr(args.ddlPath)!;
+    const rawFlags = (args.ddlFlags ?? {}) as Record<string, unknown>;
+    const flags = {
+      ...(rawFlags.getFullTypeFieldInformation === true ? { getFullTypeFieldInformation: true } : {}),
+      ...(rawFlags.getLabelTextsOfDataElementForFields === true ? { getLabelTextsOfDataElementForFields: true } : {}),
+      ...(rawFlags.getTargetForAssociation === true ? { getTargetForAssociation: true } : {}),
+      ...(rawFlags.getSecondaryObjects === true ? { getSecondaryObjects: true } : {}),
+      ...(rawFlags.getExtensionViews === true ? { getExtensionViews: true } : {}),
+    };
+    const info = await entry.client.ddlElementInfo(ddlPath, flags, { signal });
+    return {
+      mode: 'ddlPath',
+      path: ddlPath,
+      ...(info.uri ? { elementUri: info.uri } : {}),
+      name: info.name,
+      elementType: info.type,
+      properties: info.properties,
+      ...(info.documentation ? { documentation: info.documentation } : {}),
+      empty: Object.keys(info.properties).length === 0 && !info.name,
+    };
+  }
+
+  /**
    * part:'formatted' (I7, merged from adt_format — C2): the SAP server pretty
    * printer as a READ face — returns formatted text only, never writes. Reads
    * the object's ACTIVE source when type+name is given, or formats the caller's
@@ -641,6 +672,22 @@ export function fsOpsTools(deps: ToolDeps, tools: Map<string, RoutableTool>) {
           type: 'string',
           description: "part:'elementInfo': dictionary full name, e.g. SFLIGHT.CARRID (full-name form; no name needed).",
         },
+        ddlPath: {
+          type: 'string',
+          description:
+            "part:'elementInfo' CDS DDL path form (F3): a qualified `<entity-or-source>.<field>` path, e.g. " +
+            'I_SALESORDERITEM.SalesOrder, ZADT_LHC_ROOT.Id or zadt_lhc_tab.id — GET /ddic/ddl/elementinfo, no source ' +
+            'position needed; returns the field elementInfo (key flag, data type/length, data element, labels, …). ' +
+            'A `$node.<field>` path addresses the CDS hierarchy node pseudo entity (rewritten to DDDDL_HIERARCHY.<field>).',
+        },
+        ddlFlags: {
+          type: 'object',
+          additionalProperties: true,
+          description:
+            "part:'elementInfo' ddlPath form: optional CDS element-info flags (booleans, only `true` ones are sent) — " +
+            'getFullTypeFieldInformation (adds ddicBaseTable/ddicBaseTableField), getLabelTextsOfDataElementForFields, ' +
+            'getTargetForAssociation, getSecondaryObjects, getExtensionViews.',
+        },
         source: {
           type: 'string',
           description:
@@ -669,11 +716,14 @@ export function fsOpsTools(deps: ToolDeps, tools: Map<string, RoutableTool>) {
             program: { type: 'string', description: 'textelements part: the main program name.' },
             elements: { type: 'array', items: { type: 'object', additionalProperties: true }, description: 'textelements part: textpool rows {id, key, entry, length?}.' },
             counts: { type: 'object', additionalProperties: true, description: 'textelements part: symbols/selections/headings tallies.' },
-            mode: { type: 'string', description: "elementInfo part: 'position' | 'fullName'." },
+            mode: { type: 'string', description: "elementInfo part: 'position' | 'fullName' | 'ddlPath'." },
+            path: { type: 'string', description: "elementInfo part: ddlPath form — the qualified CDS DDL path that was queried." },
+            elementUri: { type: 'string', description: 'elementInfo part: ddlPath form — the backend element URI (source/main#… anchor).' },
+            documentation: { type: 'string', description: 'elementInfo part: ddlPath form — shorttext documentation when the backend returns one.' },
             name: { type: 'string', description: 'elementInfo part: element name.' },
             elementType: { type: 'string', description: 'elementInfo part: element type (e.g. VAR, DTF, CLAS/OOP).' },
             properties: { type: 'object', additionalProperties: true, description: 'elementInfo part: type/length/data element/visibility/signature properties.' },
-            empty: { type: 'boolean', description: 'elementInfo part: true when the position/full name describes nothing (a verdict, not a failure).' },
+            empty: { type: 'boolean', description: 'elementInfo part: true when the position/full name/path describes nothing (a verdict, not a failure).' },
             changed: { type: 'boolean', description: 'formatted part: true when the formatted output differs from the input.' },
             inputLines: { type: 'integer', description: 'formatted part: line count of the input.' },
             outputLines: { type: 'integer', description: 'formatted part: line count of the formatted output.' },
@@ -683,10 +733,17 @@ export function fsOpsTools(deps: ToolDeps, tools: Map<string, RoutableTool>) {
         },
         render: (_args, value) => {
           if (value.matrixCard) return text(value.matrixCard as string);
-          if (value.mode === 'position' || value.mode === 'fullName') {
-            if (value.empty) return text(`${value.mode}: empty element info (nothing to describe at this position/name)`);
+          if (value.mode === 'position' || value.mode === 'fullName' || value.mode === 'ddlPath') {
+            if (value.empty) {
+              return text(
+                `${value.mode}: empty element info (nothing to describe at this position/name` +
+                  (value.path ? ` — path ${String(value.path)}` : '') +
+                  ')',
+              );
+            }
             const lines = [
-              `${value.name ?? 'element'}${value.elementType ? ` (${value.elementType})` : ''} [${value.mode}]`,
+              `${value.name ?? 'element'}${value.elementType ? ` (${value.elementType})` : ''} [${value.mode}${value.path ? `: ${String(value.path)}` : ''}]`,
+              ...(value.documentation ? [`  — ${String(value.documentation)}`] : []),
               ...Object.entries((value.properties ?? {}) as Record<string, unknown>).map(([k, v]) => `  ${k}: ${String(v)}`),
             ];
             return text(lines.join('\n'));
@@ -803,10 +860,17 @@ export function fsOpsTools(deps: ToolDeps, tools: Map<string, RoutableTool>) {
       execute: async (args, exec) => {
         const part = optStr(args.part) ?? 'source';
         const fullName = optStr(args.fullName);
+        const ddlPath = optStr(args.ddlPath);
         // formatted with inline source does not need an object name (and
         // `source` takes precedence over type+name, like the former adt_format).
         if (part === 'formatted' && typeof args.source === 'string') {
           const result = await readFormatted(args as Record<string, unknown>, exec);
+          return { ...result, verb: 'read' } as never;
+        }
+        // CDS DDL path form (F3): no object name needed — the path is qualified
+        // (<entity-or-source>.<field>).
+        if (part === 'elementInfo' && ddlPath) {
+          const result = await readDdlElementInfo(args as Record<string, unknown>, exec);
           return { ...result, verb: 'read' } as never;
         }
         // The matrix card: no name (and no read-part content args).
@@ -817,7 +881,7 @@ export function fsOpsTools(deps: ToolDeps, tools: Map<string, RoutableTool>) {
               return { ...result, verb: 'read' } as never;
             }
             throw new Error(
-              "adt_object_read: part 'elementInfo' needs `fullName` (full-name form) or `type` + `name` + `line` + `column` (position form)",
+              "adt_object_read: part 'elementInfo' needs `fullName` (full-name form) or `type` + `name` + `line` + `column` (position form), or `ddlPath` (CDS DDL path form)",
             );
           }
           if (part === 'formatted') {

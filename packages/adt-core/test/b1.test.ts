@@ -391,3 +391,54 @@ test('F10: adt_object_write CLAS behaviorDefinition creates a behavior-pool clas
     /must be a BDEF name/,
   );
 });
+
+test('F3: adt_object_read part elementInfo ddlPath returns CDS field element info', async () => {
+  const res = await by.get('adt_object_read')!.execute(
+    { part: 'elementInfo', ddlPath: 'I_SALESORDERITEM.SalesOrder' },
+    exec,
+  );
+  assert.equal(res.mode, 'ddlPath');
+  assert.equal(res.path, 'I_SALESORDERITEM.SalesOrder');
+  assert.equal(res.name, 'SalesOrder');
+  assert.equal(res.elementType, 'STOB/DOF');
+  assert.equal(res.empty, false);
+  assert.equal(res.documentation, 'Sales Order');
+  assert.match(String(res.elementUri), /i_salesorderitem\/source\/main#/);
+  const props = res.properties as Record<string, string>;
+  assert.equal(props.ddicIsKey, 'true');
+  assert.equal(props.ddicDataElement, 'vdm_sales_order');
+  assert.equal(props.ddicDataType, 'char');
+
+  // getFullTypeFieldInformation adds ddicBaseTable / ddicBaseTableField (and false flags are not sent)
+  const withFlag = await by.get('adt_object_read')!.execute(
+    { part: 'elementInfo', ddlPath: 'ZADT_LHC_ROOT.Id', ddlFlags: { getFullTypeFieldInformation: true, getTargetForAssociation: false } },
+    exec,
+  );
+  const p2 = withFlag.properties as Record<string, string>;
+  assert.equal(p2.ddicBaseTable, 'zadt_lhc_root');
+  assert.equal(p2.ddicBaseTableField, 'id');
+  assert.equal(p2.ddicIsKey, 'true');
+
+  // a DDIC table field resolves to TABL/DTF
+  const tab = await by.get('adt_object_read')!.execute(
+    { part: 'elementInfo', ddlPath: 'zadt_lhc_tab.id' },
+    exec,
+  );
+  assert.equal(tab.elementType, 'TABL/DTF');
+  assert.equal(tab.name, 'id');
+
+  // $node.<field> is rewritten to the DDDDL_HIERARCHY pseudo entity (GET mode)
+  const node = await by.get('adt_object_read')!.execute(
+    { part: 'elementInfo', ddlPath: '$node.node_id' },
+    exec,
+  );
+  assert.equal(node.name, 'node_id');
+  assert.equal((node.properties as Record<string, string>).parentName, 'ddddl_hierarchy');
+
+  // unknown field answers an empty element info (a verdict, not a failure)
+  const miss = await by.get('adt_object_read')!.execute(
+    { part: 'elementInfo', ddlPath: 'ZADT_LHC_ROOT.NoSuchField' },
+    exec,
+  );
+  assert.equal(miss.empty, true);
+});

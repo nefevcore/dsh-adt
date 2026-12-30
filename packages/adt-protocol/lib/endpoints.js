@@ -300,5 +300,18 @@ export const ENDPOINTS = {
      * DTEL, FUNC, INTF, MSAG, SHLP, TABL, TTYP, TYPE, …).
      */
     classificationSupportedTypes: (query) => `${ADT_BASE}/classifications/api/supportedTypes${toQuery(query)}`,
+    /**
+     * CDS/DDL field-level element information (F3; GET, no source body):
+     * `/ddic/ddl/elementinfo?path=<entity-or-source>.<field>[&<5 flags>]`.
+     * Real-system evidence (deloitte-kic, 2026-12-30): qualified paths such as
+     * `I_SALESORDERITEM.SalesOrder`, `ZADT_LHC_ROOT.Id` and `zadt_lhc_tab.id`
+     * answer a STOB/DOF / TABL/DTF elementInfo (key flag, data type/length,
+     * data element, labels …). The hierarchy pseudo entity answers
+     * `DDDDL_HIERARCHY.<field>` (the client rewrites `$node.<field>` to that
+     * in GET mode); unknown fields answer 200 with empty properties.
+     * POST-with-source mode is a different face and requires a `$node.`-prefixed
+     * path (`Path does not start with $node` otherwise) — not used here.
+     */
+    ddlElementInfo: (query) => `${ADT_BASE}/ddic/ddl/elementinfo${toQuery(query)}`,
 };
 //# sourceMappingURL=endpoints.js.map

@@ -2320,6 +2320,102 @@ async function hElementInfo({ res, req, url }: RequestCtx): Promise<void> {
   );
 }
 
+/**
+ * CDS/DDL field-level element info (F3): GET /ddic/ddl/elementinfo?path=<entity>.<field>.
+ * Mirrors the real deloitte-kic answers (2026-12-30): a known field returns a
+ * STOB/DOF / TABL/DTF elementInfo (key flag, data type/length, data element,
+ * labels, shorttext); an unknown field returns an empty elementInfo (200).
+ * `getFullTypeFieldInformation=true` adds ddicBaseTable/ddicBaseTableField.
+ * The hierarchy pseudo entity answers DDDDL_HIERARCHY.<field>.
+ */
+function hDdlElementInfo({ res, url }: RequestCtx): void {
+  res.setHeader('Content-Type', 'application/vnd.sap.adt.elementinfo+xml; charset=utf-8');
+  const pathParam = (url.searchParams.get('path') ?? '').trim();
+  const fullType = url.searchParams.get('getFullTypeFieldInformation') === 'true';
+  const empty = () =>
+    adtXml(
+      `<abapsource:elementInfo xmlns:abapsource="http://www.sap.com/adt/abapsource"><abapsource:properties/></abapsource:elementInfo>`,
+    );
+  const dot = pathParam.indexOf('.');
+  if (dot <= 0 || dot === pathParam.length - 1) {
+    res.end(empty());
+    return;
+  }
+  const entity = pathParam.slice(0, dot).toLowerCase();
+  const field = pathParam.slice(dot + 1);
+  const key = field.toLowerCase();
+  const entry = (k: string, v: string) => `<abapsource:entry abapsource:key="${k}">${xmlEscape(v)}</abapsource:entry>`;
+  const doc = (v: string) => `<abapsource:documentation abapsource:rel="shorttext" abapsource:type="text/plain">${xmlEscape(v)}</abapsource:documentation>`;
+
+  if (entity === 'ddddl_hierarchy') {
+    const hf: Record<string, { type: string; len: string; label: string }> = {
+      node_id: { type: 'sstring', len: '001333', label: 'Node id inferred from hierarchy source' },
+      parent_id: { type: 'sstring', len: '001333', label: 'Parent id inferred from hierarchy source' },
+      hierarchy_rank: { type: 'int8', len: '000019', label: 'Rank' },
+      hierarchy_level: { type: 'int4', len: '000010', label: 'Level' },
+    };
+    const f = hf[key];
+    if (!f) {
+      res.end(empty());
+      return;
+    }
+    res.end(
+      adtXml(
+        `<abapsource:elementInfo xmlns:abapsource="http://www.sap.com/adt/abapsource" xmlns:adtcore="${NS_ADT}" ` +
+          `adtcore:uri="/sap/bc/adt/ddic/ddl/sources/ddddl_hierarchy/source/main#name=ddddl_hierarchy;element=${xmlEscape(key)}" ` +
+          `adtcore:type="STOB/DOF" adtcore:name="${xmlEscape(key)}">` +
+          `<abapsource:properties>${entry('ddicIsKey', 'false')}${entry('ddicDataType', f.type)}${entry('ddicLength', f.len)}` +
+          `${entry('parentName', 'ddddl_hierarchy')}</abapsource:properties>${doc(f.label)}</abapsource:elementInfo>`,
+      ),
+    );
+    return;
+  }
+  if (entity === 'i_salesorderitem' && key === 'salesorder') {
+    res.end(
+      adtXml(
+        `<abapsource:elementInfo xmlns:abapsource="http://www.sap.com/adt/abapsource" xmlns:adtcore="${NS_ADT}" ` +
+          `adtcore:uri="/sap/bc/adt/ddic/ddl/sources/i_salesorderitem/source/main#name=i_salesorderitem;element=salesorder" ` +
+          `adtcore:type="STOB/DOF" adtcore:name="SalesOrder">` +
+          `<abapsource:properties>${entry('ddicIsKey', 'true')}${entry('ddicDataElement', 'vdm_sales_order')}` +
+          `${entry('ddicDataType', 'char')}${entry('ddicLength', '000010')}${entry('ddicLabelShort', 'SO')}` +
+          `${entry('ddicLabelMedium', 'Sales Order')}${entry('ddicLabelLong', 'Sales Order')}` +
+          `${entry('parentName', 'i_salesorderitem')}</abapsource:properties>${doc('Sales Order')}</abapsource:elementInfo>`,
+      ),
+    );
+    return;
+  }
+  if (entity === 'zadt_lhc_tab' && (key === 'id' || key === 'name')) {
+    const isId = key === 'id';
+    res.end(
+      adtXml(
+        `<abapsource:elementInfo xmlns:abapsource="http://www.sap.com/adt/abapsource" xmlns:adtcore="${NS_ADT}" ` +
+          `adtcore:uri="/sap/bc/adt/ddic/tables/zadt_lhc_tab/source/main#type=TABL%2FDTF;name=${xmlEscape(key.toUpperCase())}" ` +
+          `adtcore:type="TABL/DTF" adtcore:name="${xmlEscape(key)}">` +
+          `<abapsource:properties>${entry('ddicIsKey', String(isId))}${entry('ddicDataType', 'char')}` +
+          `${entry('ddicLength', isId ? '000010' : '000040')}${entry('parentName', 'zadt_lhc_tab')}</abapsource:properties>` +
+          `${doc(isId ? 'ID' : 'Name')}</abapsource:elementInfo>`,
+      ),
+    );
+    return;
+  }
+  if (entity === 'zadt_lhc_root' && (key === 'id' || key === 'name')) {
+    const isId = key === 'id';
+    res.end(
+      adtXml(
+        `<abapsource:elementInfo xmlns:abapsource="http://www.sap.com/adt/abapsource" xmlns:adtcore="${NS_ADT}" ` +
+          `adtcore:uri="/sap/bc/adt/ddic/ddl/sources/zadt_lhc_root/source/main#name=zadt_lhc_root;element=${xmlEscape(key)}" ` +
+          `adtcore:type="STOB/DOF" adtcore:name="${xmlEscape(isId ? 'Id' : 'Name')}">` +
+          `<abapsource:properties>${entry('ddicIsKey', String(isId))}${entry('ddicDataType', 'char')}` +
+          (fullType ? entry('ddicBaseTable', 'zadt_lhc_root') + entry('ddicBaseTableField', key) : '') +
+          `${entry('ddicLength', isId ? '000010' : '000040')}${entry('parentName', 'zadt_lhc_root')}</abapsource:properties>` +
+          `</abapsource:elementInfo>`,
+      ),
+    );
+    return;
+  }
+  res.end(empty());
+}
+
 function hAtcVariants({ res }: RequestCtx): void {
   res.setHeader('Content-Type', 'application/xml; charset=utf-8');
   res.end(
@@ -2609,6 +2705,7 @@ const ROUTES: Route[] = [
   { method: 'GET', match: (c) => c.path === '/activation/inactiveobjects', handler: hInactiveObjects },
   { method: 'POST', csrf: true, match: (c) => c.path === '/abapsource/prettyprinter', handler: hPrettyPrinter },
   { method: 'POST', csrf: true, match: (c) => c.path === '/abapsource/codecompletion/elementinfo', handler: hElementInfo },
+  { method: 'GET', match: (c) => c.path === '/ddic/ddl/elementinfo', handler: hDdlElementInfo },
   { method: 'GET', match: (c) => c.path === '/atc/variants', handler: hAtcVariants },
   { method: 'GET', match: (c) => /^\/docu\/[^/]+\/langu$/.test(c.path), handler: hKeywordDoc },
   // B1 routes (RAP / service bindings)
