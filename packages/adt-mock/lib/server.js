@@ -927,6 +927,24 @@ const VALIDATION_RE = /\/validation(?:\/objectname|\/behaviordefinition)?$/;
 function hCreationValidation({ res, url }) {
     const name = (url.searchParams.get('objname') ?? '').toUpperCase();
     res.setHeader('Content-Type', 'application/xml');
+    const behaviorDefinition = url.searchParams.get('behaviorDefinition');
+    if (behaviorDefinition) {
+        res.statusCode = 400;
+        res.end(errorXml(`The active version of Behavior Definition ${behaviorDefinition} contains errors`));
+        return;
+    }
+    const superClass = url.searchParams.get('superClass');
+    if (superClass === 'CL_MISSING') {
+        res.statusCode = 400;
+        res.end(errorXml(`Class ${superClass} does not exist`));
+        return;
+    }
+    const template = url.searchParams.get('template');
+    if (template === 'BAD_TEMPLATE') {
+        res.statusCode = 400;
+        res.end(errorXml(`Template ${template} is not a valid creation template`));
+        return;
+    }
     if (name.startsWith('SAP')) {
         res.end(`<?xml version="1.0" encoding="UTF-8"?>\n<asx:abap xmlns:asx="http://www.sap.com/abapxml" version="1.0">\n<asx:values>\n<DATA>\n<SEVERITY>ERROR</SEVERITY><SHORT_TEXT>Name ${xmlEscape(name)} is in the SAP namespace</SHORT_TEXT><CHECK_RESULT>E</CHECK_RESULT>\n</DATA>\n</asx:values>\n</asx:abap>`);
         return;
@@ -1881,6 +1899,117 @@ function hBindingTypes({ res }) {
         `<nameditem:namedItem><nameditem:name>ODATA</nameditem:name><nameditem:description>1</nameditem:description><nameditem:data>ODATA V4</nameditem:data></nameditem:namedItem>` +
         `</nameditem:namedItemList>`));
 }
+// ---- Repository object generators (RAP / business configuration) ----
+function hGenerators({ res }) {
+    res.setHeader('Content-Type', 'application/atom+xml;type=feed; charset=utf-8');
+    const entry = (id, base, title, summary) => `<atom:entry><atom:content type="application/vnd.sap.adt.repository.generator.v1+json" src="${id}"/><atom:id>${id}</atom:id>` +
+        `<atom:link href="${base}/content" rel="http://www.sap.com/adt/repository/generator/content" type="application/vnd.sap.adt.repository.generator.content.v1+json"/>` +
+        `<atom:link href="${base}/schema" rel="http://www.sap.com/adt/repository/generator/schema" type="application/vnd.sap.adt.repository.generator.schema.v1+json"/>` +
+        `<atom:link href="${base}/uiconfig" rel="http://www.sap.com/adt/repository/generator/uiconfig" type="application/vnd.sap.adt.repository.generator.uiconfig.v1+json"/>` +
+        `<atom:link href="${base}" rel="http://www.sap.com/adt/repository/generator" type="application/vnd.sap.adt.repository.generator.v1+json"/>` +
+        `<atom:summary>${xmlEscape(summary)}</atom:summary><atom:title>${xmlEscape(title)}</atom:title></atom:entry>`;
+    res.end(adtXml(`<atom:feed xmlns:atom="http://www.w3.org/2005/Atom">` +
+        entry('smbc', '/sap/bc/adt/bct/generators/smbc', 'Business Configuration Maintenance Object', 'Generate Business Configuration app for Table') +
+        entry('uiservice', '/sap/bc/adt/businessservices/generators/uiservice', 'ABAP RESTful Application Programming Model: UI Service', 'UI Service') +
+        entry('webapiservice', '/sap/bc/adt/businessservices/generators/webapiservice', 'ABAP RESTful Application Programming Model: Web API Service', 'Web API Service') +
+        `</atom:feed>`));
+}
+function hGeneratorPart({ res, url, path }) {
+    const m = /^\/(?:businessservices\/generators\/(uiservice|webapiservice)|bct\/generators\/(smbc))\/(content|schema|uiconfig)$/.exec(path);
+    const id = (m?.[1] ?? m?.[2] ?? 'uiservice').toLowerCase();
+    const part = m?.[3] ?? 'content';
+    if (part === 'content' && !url.searchParams.get('referencedObject')) {
+        res.statusCode = 400;
+        res.setHeader('Content-Type', 'application/xml; charset=utf-8');
+        res.end(errorXml('Parameter referencedObject could not be found'));
+        return;
+    }
+    res.setHeader('Content-Type', `application/vnd.sap.adt.repository.generator.${part}.v1+json; charset=utf-8`);
+    let body;
+    if (part === 'schema') {
+        body = {
+            $schema: 'http://json-schema.org/draft/2019-09/schema#',
+            $id: 'http://sap.com/schema/rapassistant.json',
+            title: 'RAP Layers',
+            type: 'object',
+            properties: { general: { type: 'object' }, businessObject: { type: 'object' } },
+        };
+    }
+    else if (part === 'uiconfig') {
+        body = {
+            type: 'object',
+            properties: {
+                metadata: { sap: { adt: { hidden: true } } },
+                general: { sap: { adt: { description: 'The object on which the root entity of the business object is based upon.' } } },
+            },
+        };
+    }
+    else if (id === 'smbc') {
+        body = {
+            businessConfManagement: { maintenanceObjectId: 'ZDEMO1', transportObject: '' },
+            options: { transportSelectionType: 'manual', addCopyAction: false, copyAbstractEntityName: 'ZD_CopyDemo1P' },
+            businessObject: { dataModel: { table: { name: 'ZBDEF_DEMO', entityName: 'Demo' } } },
+        };
+    }
+    else {
+        body = {
+            general: { referenceObjectName: 'ZBDEF_DEMO', description: '' },
+            businessObject: {
+                dataModelEntity: { cdsName: '', entityName: '' },
+                behavior: { implementationType: 'Managed', implementationClass: '', draftTable: '' },
+            },
+            serviceProjection: { name: '' },
+            businessService: {
+                serviceDefinition: { name: '' },
+                serviceBinding: { bindingType: id === 'webapiservice' ? 'OData V4 - Web API' : 'OData V4 - UI' },
+            },
+        };
+    }
+    res.end(JSON.stringify(body));
+}
+function hClassificationTypes({ res }) {
+    res.setHeader('Content-Type', 'application/xml; charset=utf-8');
+    res.end(adtXml(`<nameditem:namedItemList xmlns:nameditem="http://www.sap.com/adt/nameditem">` +
+        `<nameditem:totalItemCount>3</nameditem:totalItemCount>` +
+        `<nameditem:namedItem><nameditem:name>CLAS</nameditem:name><nameditem:description/><nameditem:data/></nameditem:namedItem>` +
+        `<nameditem:namedItem><nameditem:name>TABL</nameditem:name><nameditem:description/><nameditem:data/></nameditem:namedItem>` +
+        `<nameditem:namedItem><nameditem:name>DTEL</nameditem:name><nameditem:description/><nameditem:data/></nameditem:namedItem>` +
+        `</nameditem:namedItemList>`));
+}
+function hCompatibilityGraph({ res }) {
+    res.setHeader('Content-Type', 'application/xml; charset=utf-8');
+    res.end(adtXml(`<compatibility:graph xmlns:compatibility="http://www.sap.com/adt/compatibility">` +
+        `<nodes>` +
+        `<node nameSpace="COM.SAP.ADT.CORE" name="xmlFormat"/>` +
+        `<node nameSpace="COM.SAP.ADT.CORE" name="checkruns"/>` +
+        `<node nameSpace="COM.SAP.ADT.COVERAGE" name="coverage"/>` +
+        `</nodes>` +
+        `<edges>` +
+        `<edge isObligatory="true"><sourceNode nameSpace="COM.SAP.ADT.COVERAGE" name="coverage"/><targetNode nameSpace="COM.SAP.ADT.CORE" name="checkruns"/></edge>` +
+        `<edge><sourceNode nameSpace="COM.SAP.ADT.CORE" name="checkruns"/><targetNode nameSpace="COM.SAP.ADT.CORE" name="xmlFormat"/></edge>` +
+        `</edges>` +
+        `</compatibility:graph>`));
+}
+function hBdefImplementationTypes({ res, url }) {
+    const name = (url.searchParams.get('name') ?? '').trim().toUpperCase();
+    res.setHeader('Content-Type', 'application/vnd.sap.adt.nameditems.v1+xml; charset=utf-8');
+    if (!name) {
+        res.end(adtXml(`<nameditem:namedItemList xmlns:nameditem="http://www.sap.com/adt/nameditem">` +
+            `<nameditem:totalItemCount>0</nameditem:totalItemCount>` +
+            `</nameditem:namedItemList>`));
+        return;
+    }
+    if (name === 'I_SALESORDERITEM') {
+        res.end(adtXml(`<nameditem:namedItemList xmlns:nameditem="http://www.sap.com/adt/nameditem">` +
+            `<nameditem:totalItemCount>1</nameditem:totalItemCount>` +
+            `<nameditem:namedItem><nameditem:name>${name}</nameditem:name><nameditem:description/><nameditem:data>Managed;Unmanaged</nameditem:data></nameditem:namedItem>` +
+            `</nameditem:namedItemList>`));
+        return;
+    }
+    res.statusCode = 422;
+    res.setHeader('Content-Type', 'application/xml; charset=utf-8');
+    res.end(errorXml(`${name} is not a suitable entity for creation of a behavior definition`));
+}
 async function hBdefValidation({ res, req }) {
     await readBody(req);
     res.setHeader('Content-Type', 'application/vnd.sap.as+xml; charset=utf-8; dataname=com.sap.adt.StatusMessage');
@@ -1997,7 +2126,16 @@ const ROUTES = [
     { method: 'GET', match: (c) => c.path === '/atc/variants', handler: hAtcVariants },
     { method: 'GET', match: (c) => /^\/docu\/[^/]+\/langu$/.test(c.path), handler: hKeywordDoc },
     // B1 routes (RAP / service bindings)
+    { method: 'GET', match: (c) => c.path === '/classifications/api/supportedTypes', handler: hClassificationTypes },
+    { method: 'GET', match: (c) => c.path === '/compatibility/graph', handler: hCompatibilityGraph },
+    { method: 'GET', match: (c) => c.path === '/repository/generators', handler: hGenerators },
+    {
+        method: 'GET',
+        match: (c) => /^\/(?:businessservices\/generators\/(?:uiservice|webapiservice)|bct\/generators\/smbc)\/(?:content|schema|uiconfig)$/.test(c.path),
+        handler: hGeneratorPart,
+    },
     { method: 'GET', match: (c) => c.path === '/businessservices/bindings/bindingtypes', handler: hBindingTypes },
+    { method: 'GET', match: (c) => c.path === '/bo/behaviordefinitions/implementationtypevalues', handler: hBdefImplementationTypes },
     { method: 'POST', csrf: true, match: (c) => c.path === '/bo/behaviordefinitions/validation', handler: hBdefValidation },
     { method: 'GET', match: (c) => c.path.startsWith('/businessservices/bindings/'), handler: hSrvbGet },
     // Version history / node structure

@@ -272,5 +272,33 @@ export const ENDPOINTS = {
     serviceBinding: (name, query) => `${ADT_BASE}/businessservices/bindings/${encodeURIComponent(name.toLowerCase())}${toQuery(query)}`,
     /** BDEF validation (F9; POST saved source, query objname/description/packagename). */
     bdefValidation: (query) => `${ADT_BASE}/bo/behaviordefinitions/validation${toQuery(query)}`,
+    /**
+     * Repository object generators feed (RAP / business-configuration wizards;
+     * Atom feed, entries carry `…/repository/generator/{content,schema,uiconfig}`
+     * links). Real-system evidence (deloitte-kic, 2026-12-30): 3 entries —
+     * smbc, uiservice, webapiservice; requires `Accept: application/atom+xml;type=feed`.
+     */
+    repositoryGenerators: (query) => `${ADT_BASE}/repository/generators${toQuery(query)}`,
+    /**
+     * BDEF implementation-type values (F9/F10 helper): named-item list
+     * (`{?name}` = the CDS entity the behavior definition would be created for).
+     * Template from the kic discovery document:
+     * `/sap/bc/adt/bo/behaviordefinitions/implementationtypevalues{?name}`.
+     */
+    bdefImplementationTypes: (query) => `${ADT_BASE}/bo/behaviordefinitions/implementationtypevalues${toQuery(query)}`,
+    /**
+     * ADT compatibility/feature graph (2026-12-30 endpoint inventory N1):
+     * `<compatibility:graph>` with `<nodes><node nameSpace name/></nodes>` and
+     * `<edges><edge isObligatory><sourceNode/><targetNode/></edge></edges>`.
+     * Real-system evidence (deloitte-kic): 207 nodes / 105 edges, 32 KB.
+     */
+    compatibilityGraph: (query) => `${ADT_BASE}/compatibility/graph${toQuery(query)}`,
+    /**
+     * Supported classification types (C12 helper): named-item list of the
+     * object-type names the backend's classification API accepts. Real-system
+     * evidence (deloitte-kic): 200, 18 items (BADI_DEF, CDS_STOB, CLAS, DOMA,
+     * DTEL, FUNC, INTF, MSAG, SHLP, TABL, TTYP, TYPE, …).
+     */
+    classificationSupportedTypes: (query) => `${ADT_BASE}/classifications/api/supportedTypes${toQuery(query)}`,
 };
 //# sourceMappingURL=endpoints.js.map

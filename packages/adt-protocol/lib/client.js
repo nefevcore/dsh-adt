@@ -1573,6 +1573,165 @@ export class AdtClient {
         return out;
     }
     /**
+     * Repository object generators (RAP UI/Web API services + business
+     * configuration maintenance object): GET the generators Atom feed. Each
+     * entry carries `…/repository/generator/{content,schema,uiconfig,…}` links
+     * that {@link readGeneratorResource} fetches. Verified on deloitte-kic S4C
+     * (2026-12-30): 3 entries — smbc, uiservice, webapiservice. The feed needs
+     * `Accept: application/atom+xml;type=feed` (other accepts 406 there).
+     */
+    async listGenerators(options = {}) {
+        const res = await this.request({
+            path: ENDPOINTS.repositoryGenerators(this.baseQuery()),
+            accept: 'application/atom+xml;type=feed, application/atom+xml, application/xml',
+            signal: options.signal,
+        });
+        const root = tryParseXml(res.text);
+        if (!root)
+            return [];
+        const out = [];
+        for (const entry of children(root, 'entry')) {
+            const content = child(entry, 'content');
+            const contentSrc = content ? attr(content, 'src') : undefined;
+            const id = childText(entry, 'id') || contentSrc || '';
+            if (!id)
+                continue;
+            const links = [];
+            for (const link of children(entry, 'link')) {
+                const rel = attr(link, 'rel');
+                const href = attr(link, 'href');
+                if (!rel || !href)
+                    continue;
+                const type = attr(link, 'type');
+                links.push({ rel, href, ...(type ? { type } : {}) });
+            }
+            out.push({
+                id,
+                ...(childText(entry, 'title') ? { title: childText(entry, 'title') } : {}),
+                ...(childText(entry, 'summary') ? { summary: childText(entry, 'summary') } : {}),
+                ...(contentSrc ? { contentSrc } : {}),
+                links,
+            });
+        }
+        return out;
+    }
+    /**
+     * Fetch one generator resource URL taken from the generators feed
+     * (`content` / `schema` / `uiconfig`). `referencedObject` is sent as the
+     * documented `{?referencedObject}` template parameter (real backends
+     * require it for the content form: 400 `Parameter referencedObject could
+     * not be found` when omitted).
+     */
+    async readGeneratorResource(href, options = {}) {
+        if (!href.startsWith('/sap/bc/adt/')) {
+            throw new AdtError(`ADT: generator resource path must start with /sap/bc/adt/ (got '${href}')`);
+        }
+        const query = this.baseQuery(options.referencedObject ? { referencedObject: options.referencedObject } : {});
+        const res = await this.request({
+            path: `${href}${toQuery(query)}`,
+            accept: 'application/json, application/xml, */*',
+            signal: options.signal,
+        });
+        const text = res.text;
+        return { contentType: res.headers.get('content-type') ?? '', bytes: text.length, text };
+    }
+    /**
+     * ADT compatibility/feature graph: GET `/sap/bc/adt/compatibility/graph`
+     * (not listed in discovery; verified on deloitte-kic 2026-12-30 — 207 nodes
+     * and 105 edges, 32 KB). Answers "which optional backend features does this
+     * system advertise" (nodes like `COM.SAP.ADT.COVERAGE / coverage`).
+     */
+    async compatibilityGraph(options = {}) {
+        const res = await this.request({
+            path: ENDPOINTS.compatibilityGraph(this.baseQuery()),
+            accept: 'application/xml, */*',
+            signal: options.signal,
+        });
+        const root = tryParseXml(res.text);
+        if (!root)
+            return { nodes: [], edges: [] };
+        const nodes = [];
+        for (const node of children(findElement(root, 'nodes') ?? root, 'node')) {
+            const name = attr(node, 'name') ?? '';
+            const namespace = attr(node, 'nameSpace') ?? attr(node, 'namespace') ?? '';
+            if (name)
+                nodes.push({ namespace, name });
+        }
+        const edges = [];
+        for (const edge of children(findElement(root, 'edges') ?? root, 'edge')) {
+            const source = child(edge, 'sourceNode');
+            const target = child(edge, 'targetNode');
+            if (!source || !target)
+                continue;
+            const ref = (el) => `${attr(el, 'nameSpace') ?? attr(el, 'namespace') ?? ''}:${attr(el, 'name') ?? ''}`;
+            const obligatory = attr(edge, 'isObligatory');
+            edges.push({
+                from: ref(source),
+                to: ref(target),
+                ...(obligatory ? { obligatory: obligatory.toLowerCase() === 'true' } : {}),
+            });
+        }
+        return { nodes, edges };
+    }
+    /**
+     * Classification supported types (C12 helper): named-item list from
+     * `/classifications/api/supportedTypes` (kic: 200, 18 type names such as
+     * CLAS/TABL/DTEL). Read-only catalog.
+     */
+    async listClassificationTypes(options = {}) {
+        const res = await this.request({
+            path: ENDPOINTS.classificationSupportedTypes(this.baseQuery()),
+            accept: 'application/vnd.sap.adt.nameditems.v1+xml, application/xml',
+            signal: options.signal,
+        });
+        const root = tryParseXml(res.text);
+        if (!root)
+            return [];
+        const out = [];
+        for (const item of children(root, 'namedItem')) {
+            const name = childText(item, 'name');
+            if (!name)
+                continue;
+            out.push({
+                name,
+                description: childText(item, 'description') || undefined,
+                data: childText(item, 'data') || undefined,
+            });
+        }
+        return out;
+    }
+    /**
+     * BDEF implementation-type values (F9/F10 helper): named-item list from
+     * `/bo/behaviordefinitions/implementationtypevalues{?name}`. Without `name`
+     * the backend returns the global values (kic: empty list); with `name` =
+     * a CDS view entity suitable for a behavior definition (kic:
+     * `I_SALESORDERITEM` → one row with data `Managed;Unmanaged`; an unsuitable
+     * entity answers 422 ExceptionUnprocessableEntity).
+     */
+    async listBdefImplementationTypes(entityName, options = {}) {
+        const params = this.baseQuery(entityName ? { name: entityName } : {});
+        const res = await this.request({
+            path: ENDPOINTS.bdefImplementationTypes(params),
+            accept: 'application/vnd.sap.adt.nameditems.v1+xml, application/xml',
+            signal: options.signal,
+        });
+        const root = tryParseXml(res.text);
+        if (!root)
+            return [];
+        const out = [];
+        for (const item of children(root, 'namedItem')) {
+            const name = childText(item, 'name');
+            if (!name)
+                continue;
+            out.push({
+                name,
+                description: childText(item, 'description') || undefined,
+                data: childText(item, 'data') || undefined,
+            });
+        }
+        return out;
+    }
+    /**
      * BDEF validation (F9): POST the saved behavior-definition source to
      * `/bo/behaviordefinitions/validation?objname=&description=&packagename=`.
      * Read-only dry run (no object is written). Verified on deloitte-kic S4C:
@@ -2445,6 +2604,11 @@ export class AdtClient {
             objtype: type,
             packagename: options.packageName ?? '$TMP',
             ...(options.parentName ? { fugrname: options.parentName } : {}),
+            // B1 (Eclipse AbapClifCheckService query params, verified on deloitte-kic):
+            // behaviorDefinition (rootEntityRef name), superClass, template.
+            ...(options.behaviorDefinition ? { behaviorDefinition: options.behaviorDefinition } : {}),
+            ...(options.superClass ? { superClass: options.superClass } : {}),
+            ...(options.template ? { template: options.template } : {}),
         });
         const res = await this.request({
             method: 'POST',

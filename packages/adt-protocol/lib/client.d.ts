@@ -18,7 +18,7 @@
 import { type XmlNode } from './xml.js';
 import { type AdtCreateTableRequest } from './tableddl.js';
 import { type AdtTextElements } from './textelements.js';
-import type { AdtActivationResult, AdtAtcResult, AdtAtcRunSummary, AdtBatchRequestPart, AdtBatchResponsePart, AdtCheckResult, AdtCreateObjectRequest, AdtCreateObjectResult, AdtCreateTableResult, AdtDebugBreakpoint, AdtDebugListenResult, AdtDebugStack, AdtDebugStepResult, AdtDebugVariable, AdtDestination, AdtDiscovery, AdtDumpDetail, AdtDumpSummary, AdtMessage, AdtObjectRef, AdtObjectSearchHit, AdtObjectVersion, AdtObjectLockInfo, AdtRunResult, AdtSearchResult, AdtSource, AdtSourceSearchHit, AdtStructureChanges, AdtStructureData, AdtStructureKind, AdtStructureWriteResult, AdtSystemInfo, AdtTransport, AdtUnitRunResult, AdtWhereUsedResult, AdtDataPreview, AdtCdsAssociationList, AdtCdsAssociationNavigation, AdtGatewayErrorSummary, AdtGatewayErrorDetail, AdtAtcWorklistFinding, AdtAtcExemptionProposal, AdtAtcApproverCandidate, AdtQuickfixProposal, AdtQuickfixDelta, AdtCreatableType, AdtValidationResult } from './types.js';
+import type { AdtActivationResult, AdtAtcResult, AdtAtcRunSummary, AdtBatchRequestPart, AdtBatchResponsePart, AdtCheckResult, AdtCompatibilityGraph, AdtCreateObjectRequest, AdtCreateObjectResult, AdtCreateTableResult, AdtDebugBreakpoint, AdtDebugListenResult, AdtDebugStack, AdtDebugStepResult, AdtDebugVariable, AdtDestination, AdtDiscovery, AdtDumpDetail, AdtDumpSummary, AdtGenerator, AdtMessage, AdtNamedItem, AdtObjectRef, AdtObjectSearchHit, AdtObjectVersion, AdtObjectLockInfo, AdtRunResult, AdtSearchResult, AdtSource, AdtSourceSearchHit, AdtStructureChanges, AdtStructureData, AdtStructureKind, AdtStructureWriteResult, AdtSystemInfo, AdtTransport, AdtUnitRunResult, AdtWhereUsedResult, AdtDataPreview, AdtCdsAssociationList, AdtCdsAssociationNavigation, AdtGatewayErrorSummary, AdtGatewayErrorDetail, AdtAtcWorklistFinding, AdtAtcExemptionProposal, AdtAtcApproverCandidate, AdtQuickfixProposal, AdtQuickfixDelta, AdtCreatableType, AdtValidationResult } from './types.js';
 /** Error raised for HTTP-level or protocol-level failures. */
 export declare class AdtError extends Error {
     readonly status?: number | undefined;
@@ -465,6 +465,60 @@ export declare class AdtClient {
         data?: string;
     }>>;
     /**
+     * Repository object generators (RAP UI/Web API services + business
+     * configuration maintenance object): GET the generators Atom feed. Each
+     * entry carries `…/repository/generator/{content,schema,uiconfig,…}` links
+     * that {@link readGeneratorResource} fetches. Verified on deloitte-kic S4C
+     * (2026-12-30): 3 entries — smbc, uiservice, webapiservice. The feed needs
+     * `Accept: application/atom+xml;type=feed` (other accepts 406 there).
+     */
+    listGenerators(options?: {
+        signal?: AbortSignal;
+    }): Promise<AdtGenerator[]>;
+    /**
+     * Fetch one generator resource URL taken from the generators feed
+     * (`content` / `schema` / `uiconfig`). `referencedObject` is sent as the
+     * documented `{?referencedObject}` template parameter (real backends
+     * require it for the content form: 400 `Parameter referencedObject could
+     * not be found` when omitted).
+     */
+    readGeneratorResource(href: string, options?: {
+        referencedObject?: string;
+        signal?: AbortSignal;
+    }): Promise<{
+        contentType: string;
+        bytes: number;
+        text: string;
+    }>;
+    /**
+     * ADT compatibility/feature graph: GET `/sap/bc/adt/compatibility/graph`
+     * (not listed in discovery; verified on deloitte-kic 2026-12-30 — 207 nodes
+     * and 105 edges, 32 KB). Answers "which optional backend features does this
+     * system advertise" (nodes like `COM.SAP.ADT.COVERAGE / coverage`).
+     */
+    compatibilityGraph(options?: {
+        signal?: AbortSignal;
+    }): Promise<AdtCompatibilityGraph>;
+    /**
+     * Classification supported types (C12 helper): named-item list from
+     * `/classifications/api/supportedTypes` (kic: 200, 18 type names such as
+     * CLAS/TABL/DTEL). Read-only catalog.
+     */
+    listClassificationTypes(options?: {
+        signal?: AbortSignal;
+    }): Promise<AdtNamedItem[]>;
+    /**
+     * BDEF implementation-type values (F9/F10 helper): named-item list from
+     * `/bo/behaviordefinitions/implementationtypevalues{?name}`. Without `name`
+     * the backend returns the global values (kic: empty list); with `name` =
+     * a CDS view entity suitable for a behavior definition (kic:
+     * `I_SALESORDERITEM` → one row with data `Managed;Unmanaged`; an unsuitable
+     * entity answers 422 ExceptionUnprocessableEntity).
+     */
+    listBdefImplementationTypes(entityName?: string, options?: {
+        signal?: AbortSignal;
+    }): Promise<AdtNamedItem[]>;
+    /**
      * BDEF validation (F9): POST the saved behavior-definition source to
      * `/bo/behaviordefinitions/validation?objname=&description=&packagename=`.
      * Read-only dry run (no object is written). Verified on deloitte-kic S4C:
@@ -728,6 +782,12 @@ export declare class AdtClient {
         description?: string;
         packageName?: string;
         parentName?: string;
+        /** CLAS/INTF (B1): behavior definition the behavior-pool class would implement. */
+        behaviorDefinition?: string;
+        /** CLAS/INTF (B1): superclass name (real backends validate it: unknown → 400 InvalidClifName). */
+        superClass?: string;
+        /** CLAS/INTF (B1): ABAP source template name (e.g. IF_BEHAVIOR_CLASS_GENERATION). */
+        template?: string;
         signal?: AbortSignal;
     }): Promise<AdtValidationResult>;
     /** Shared console-run round trip of runProgram/runClass (stateful, 300s). */

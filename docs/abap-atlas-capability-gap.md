@@ -386,6 +386,7 @@
 
 > 来源：两处本机 SAP ADT 插件集（`~/.p2/pool/plugins` 1,867 个 `com.sap.adt.*.jar` + AmazonQ 插件目录 535 个）按 bundle 取最高版本 → **279 个 bundle**；抽取去重得 278 条 `/sap/bc/adt/...` 路径字面量、17 条 URI 模板、506 个 `application/vnd.sap.adt.*` 媒体类型、702 条 `sap.com/adt|wbobj` 关系 URI。完整端点总表与 kic 只读实测见 `docs/eclipse-adt-plugin-analysis.md` §8。
 > 标记：**插件有证据** = bundle 常量里有端点/模板/媒体/关系（插件里有证据，不代表后端一定实现）；**kic 已实测** = 2026-12-30 对 kic 做只读 GET 得到 200/405/406/400/404（结果见分析文档 §8.6）；**kic 未实测** = 仅插件证据。
+> **2026-12-30 第二批已落地（零新工具，并入现有 adt_object_types / adt_system_info）**：① B1 校验扩展参数 `behaviorDefinition/superClass/template`（`adt_object_types` validate 形，4eda962）；② BDEF implementationtypevalues（`adt_object_types {bdefImplementationTypes:true, entityName}`，2b41f11）；③ classification supportedTypes（`adt_object_types {classificationTypes:true}`，2efba8e）；④ compatibility graph（`adt_system_info {compatibility:true}`，d26ed0d）；⑤ RAP 对象生成器 list + content/schema/uiconfig（`adt_object_types {generators:true}` / `{generator, generatorPart, referencedObject}`，aa312a3）。下文对应行状态已标「✅ 已实现」。
 
 ### 6.1 新坐实的差距项（57 条）
 
@@ -399,7 +400,7 @@
 | A28 | 包约定与创建约束 | `/sap/bc/adt/packages/valuehelps/{transportlayers,softwarecomponents,applicationcomponents,translationrelevances,abaplanguageversions}`（compatibility） | 插件有证据；kic 200（transportlayers 1 项、softwarecomponents 98 项） |
 | A31 | 包树 | `/pak/packages/` + `/vit/wb/object_type/devck/object_name/`（PackageUriBuilder）；`/repository/nodestructure`（ris.search / RepositoryTreeService，候选） | 插件有证据；nodestructure kic 405 |
 | A32 | BOPF 业务对象 | `/sap/bc/adt/bopf/{businessobjects,extension/businessobjects,draftObject,nodeProperty,newAttributeBinding,actionExportingParameter}`（bopf.businessobject / plugin.xml；compatibility） | 插件有证据 |
-| B1 | 创建前名称校验 | `POST /sap/bc/adt/oo/validation/objectname`，参数 `objname,objtype,packagename,description,superClass,behaviorDefinition,template`（oo / AbapClifCheckService）；`/messageclass/validation{?objname,description}` | 插件有证据；kic 405（GET） |
+| B1 | 创建前名称校验 | `POST /sap/bc/adt/oo/validation/objectname`，参数 `objname,objtype,packagename,description,superClass,behaviorDefinition,template`（oo / AbapClifCheckService）；`/messageclass/validation{?objname,description}` | 插件有证据；kic 405（GET） — **✅ 已实现（4eda962）**：`adt_object_types` validate 形增 `behaviorDefinition/superClass/template`（kic：错误 BDEF → 400 BehaviorImplementationGenerationError、不存在超类 → 400 InvalidClifName、模板不可用 → 400，均转为校验失败结果） |
 | B2 | 文本元素 | `/sap/bc/adt/textelements/{programs,classes,functiongroups}`（textelements / plugin.xml） | 插件有证据 |
 | B6 | 语法检查 + 报告器 | relation `http://www.sap.com/adt/categories/check/relations/reporters` | 插件有证据 |
 | B8 | 未激活清单 | relation `http://www.sap.com/adt/relations/activation/inactiveobjects/update` + `inactivectsobjects.v1/v2+xml` | 插件有证据 |
@@ -411,7 +412,7 @@
 | C9 | 关键字文档 | relations `docu/abap/langu/docu`、`docu/abap/langu/docu/query`、`docu/{bdef,dcl,ddl,ddla,ddlx,srvd}/langu` + `docu.v1+html` | 插件有证据 |
 | C10 | 对象关系图 | `/sap/bc/adt/objectrelations/components`（bdef.ui tour；compatibility） | 插件有证据 |
 | C11 | 关系网络 | `/sap/bc/adt/objectrelations/network`（compatibility；tools.core） | 插件有证据 |
-| C12 | 对象分类 | `/sap/bc/adt/classifications`、`/classifications/{0}`、`/classifications/api/supportedTypes`（classification / plugin.xml；featuretoggle.ui / AddToggledObjectWizard） | 插件有证据；kic supportedTypes 200（18 项）、裸列表 400 |
+| C12 | 对象分类 | `/sap/bc/adt/classifications`、`/classifications/{0}`、`/classifications/api/supportedTypes`（classification / plugin.xml；featuretoggle.ui / AddToggledObjectWizard） | 插件有证据；kic supportedTypes 200（18 项）、裸列表 400 — **✅ 已实现（2efba8e）**：`adt_object_types {classificationTypes:true}`（kic：18 个类型名 BADI_DEF/CDS_STOB/CLAS/DOMA/DTEL/FUNC/INTF/MSAG/SHLP/TABL/TTYP/TYPE/XSLT/AUTH/BDEF/SUSO/ENHS/DDLS）；分类写操作不在本批范围 |
 | C13 | ABAP Doc / KTD | `/sap/bc/adt/documentation/ktd/documents/{...}`（bdef.ui tour）；`/sap/bc/adt/abapsource/abapdoc` relation；`abapsource.abapdoc.exportjobs.v1+xml` / `exportresults.v1+zip`；`sktdv2+xml`；`dita/documentation` | 插件有证据 |
 | C14 | 权限对象 APS/IAM | media `aps.common.{actvtdetail,authdetail,restrictionsvh}+xml`、`aps.iam.appcreationtypes+xml`、`auth.{authabaplanguageversion,authcolsearchhelp,authdtelallowed,objfldsearchhelp}+xml` | 插件有证据（仅媒体；kic 未实测） |
 | D5 | 类型层级 | `/sap/bc/adt/abapsource/typehierarchy`（tools.abapsource / HierachyDiscovery）+ `typehierachy.result.v1+xml` | 插件有证据；kic 405 |
@@ -455,7 +456,7 @@
 
 | 候选 | 端点 / 媒体（来源） | 状态 |
 |---|---|---|
-| N1 兼容性图 | `/sap/bc/adt/compatibility/graph`（compatibility / GraphProviderFactory） | kic 200（32,008 B） |
+| N1 兼容性图 | `/sap/bc/adt/compatibility/graph`（compatibility / GraphProviderFactory） | kic 200（32,008 B） — **✅ 已实现（d26ed0d）**：`adt_system_info {compatibility:true}`（kic：207 节点 / 105 边 / 67 命名空间） |
 | N2 代理 URI 映射 | `/sap/bc/adt/repository/proxyurimappings`（tools.core / ProxyUri） | kic 405（POST-only） |
 | N3 仓库树节点 | `/sap/bc/adt/repository/nodestructure`（ris.search / RepositoryTreeService） | kic 405 |
 | N4 类型结构 | `/sap/bc/adt/repository/typestructure`（tools.core / RepositoryWbTypeService） | 插件有证据；kic 未实测 |
@@ -477,13 +478,14 @@
 | N20 Quickfix 提供者 ID | `quickfixes/proposals/providers/<provider>/quickfixes/<id>`（如 `qf_rename`、`nf_create_cdstest_fill_testdat`） | 插件有证据 |
 | N21 FEAP/消费模型 | `businessservices/odatav2/{feap,fiorielementspreview}`、`businessservices/consmodels`、`serviceconsumptionmodel.v4–v6+xml` | 插件有证据 |
 | N22 传输日志文件 | `/sap/bc/adt/logs/file/{...}`（tm.ui / DisplayTransportLogs） | 插件有证据 |
+| N23 RAP 对象生成器读取 | `/sap/bc/adt/repository/generators`（feed）+ 各生成器 `…/{content,schema,uiconfig}`（objectgenerator / IObjectGeneratorConstants；业务配置 smbc 同构） | kic 200（3 生成器 × content/schema/uiconfig 全 200） — **✅ 已实现（aa312a3）**：`adt_object_types {generators:true}` / `{generator, generatorPart, referencedObject}`；生成 POST（generationLink）仍未验证/不做 |
 
 ### 6.3 重点结论（与 `docs/eclipse-adt-plugin-analysis.md` §8.8 同步）
 
 - **F3**：`DdlElementInfoService` / `DdlPathQualificationService` 的请求面与 path 规则已从字节码抽清（POST 必须 `$node.` 开头，否则 kic 400 `ElementInfoBadRequest`；qualified path 规则为 `<dataSourceName>.<rest>` / `<targetEntityName>.<rest>` / select 别名解析、`$projection.` 剥离、`$parameters.`/`:param` 跳过、`$node.` 原样透传；GET 模式把 `$node...` 改写为 `DDDDL_HIERARCHY...`）。但 kic 上所有 `$node.<datasource>.<field>` 形式仍返回空 `<properties/>`（`$node` 本身返回 7,216 B `DDDDL_HIERARCHY`）→ **F3 仍不落实现**。
 - **F10 / lhc_***：279 个 bundle 无 `lhc` 字面量；Eclipse 行为实现向导只做 behaviorPool 类创建 + `IF_BEHAVIOR_CLASS_GENERATION` 模板（property key `Dummy`），无客户端二次生成调用 → `lhc_*` 是服务端行为，触发条件未决（kic 同 BDEF 仅空骨架）。
 - **RAP 生成器**：`uiservice`/`webapiservice`/`smbc` 的 content/schema/uiconfig 均可在 kic 只读取得（200）；content 默认 JSON 结构已记录（`general/businessObject.dataModelEntity/behavior{implementationType,implementationClass,draftTable}/serviceProjection/businessService.serviceDefinition+serviceBinding.bindingType`；`smbc` 另一套结构）；schema 为 JSON Schema（`rapassistant.json` / `mbcassistant.json`）。生成 POST 未验证（遵守只读）。
-- **BDEF implementationtypevalues**：discovery relation `http://www.sap.com/adt/categories/bdef/implementationtypevalues`；`NewBdefWizard` 模板 property `implementation_type`（候选值来自该 named-item 服务），`BdefValidationService` 同读该 key；BDEF 编辑器补全/元素信息查询参数 `uri`、`searchWord`。
+- **BDEF implementationtypevalues**：discovery relation `http://www.sap.com/adt/categories/bdef/implementationtypevalues`；`NewBdefWizard` 模板 property `implementation_type`（候选值来自该 named-item 服务），`BdefValidationService` 同读该 key；BDEF 编辑器补全/元素信息查询参数 `uri`、`searchWord`。 — **✅ 已实现（2b41f11）**：`adt_object_types {bdefImplementationTypes:true, entityName?}`（kic：无 name → 0 项；`I_SALESORDERITEM` → 1 项 `Managed;Unmanaged`；不适合实体 → 422 转带引导错误）。
 
 ---
 

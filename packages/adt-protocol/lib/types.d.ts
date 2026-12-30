@@ -59,6 +59,44 @@ export interface AdtServiceLink {
     /** Short description, when present. */
     description?: string;
 }
+/** One link of an object-generator Atom entry (rel URI + href + media type). */
+export interface AdtGeneratorLink {
+    rel: string;
+    href: string;
+    type?: string;
+}
+/** One repository object generator from the generators Atom feed. */
+export interface AdtGenerator {
+    /** Generator id, e.g. `uiservice`, `webapiservice`, `smbc`. */
+    id: string;
+    title?: string;
+    summary?: string;
+    /** `src` of the entry's generator content element (usually the id). */
+    contentSrc?: string;
+    links: AdtGeneratorLink[];
+}
+/** One row of a `namedItemList` response (name + optional description/data). */
+export interface AdtNamedItem {
+    name: string;
+    description?: string;
+    data?: string;
+}
+/** One node of the ADT compatibility graph. */
+export interface AdtCompatibilityNode {
+    namespace: string;
+    name: string;
+}
+/** One directed edge of the ADT compatibility graph (`from`/`to` = `namespace:name`). */
+export interface AdtCompatibilityEdge {
+    from: string;
+    to: string;
+    obligatory?: boolean;
+}
+/** The ADT compatibility/feature graph (`/sap/bc/adt/compatibility/graph`). */
+export interface AdtCompatibilityGraph {
+    nodes: AdtCompatibilityNode[];
+    edges: AdtCompatibilityEdge[];
+}
 /** One hit of an object search. */
 export interface AdtObjectSearchHit {
     objectName: string;

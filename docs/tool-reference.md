@@ -36,8 +36,9 @@
 
 ### adt_system_info 🔒
 读取目的地系统信息：SID、release、ABAP Cloud 标志、feature flags、广告服务数。
-- **入参**：destination。
-- **返回**：`destination, systemId, release, abapCloud, serviceCount, features{}, userName?, client?, language?`。
+- **入参**：`compatibility`（bool，可选）：同时读取 ADT 兼容性/特性图 `/sap/bc/adt/compatibility/graph`（只读；节点 = `namespace + name` 的已广告可选特性，边 = `from:namespace:name → to:namespace:name` 的依赖，带 `obligatory?`）；destination。
+- **返回**：`destination, systemId, release, abapCloud, serviceCount, features{}, userName?, client?, language?`；`compatibility: true` 时附 `compatibility { nodeCount, edgeCount, namespaceCount, namespaces[], nodes[] {namespace,name}, edges[] {from,to,obligatory?} }`。
+- **真机要点**（deloitte-kic）：图 207 节点 / 105 边 / 67 命名空间（如 `COM.SAP.ADT.COVERAGE/coverage`、`COM.SAP.ADT.CORE/xmlFormat`）；该端点不在 discovery 文档里，走固定路径。
 
 ### adt_ping 🔒
 探测单个目的地的可达性与认证（走 discovery 服务）。
@@ -76,10 +77,10 @@
 ## 2a. 创建侧发现（1）
 
 ### adt_object_types 🔒
-创建侧发现，**单工具两形**：**不传 `name`** = 后端权威的可创建对象类型目录（`POST /repository/typestructure`：标签、名称最大长度、URI 模板、每类型的 create/validate capabilities——回答「在这个系统上我能建什么」）；**传 `name` + `type`** = 服务端创建前校验（dry run：重名、命名空间与保留名；`SEVERITY=ERROR` = 这样建会失败）。只读——校验绝不写入。
-- **入参**：list 形：`category`（只列该类别）；validate 形：`name`、`type`（短码或完整 ADT 形式，如 CLAS / `PROG/P`）、`description`、`packageName`、`parentName`（FUNC 的函数组）。
-- **返回**：list 形 `count, types[] { objectType, label?, category?, nameMaxLength?, parentObjectType?, uriTemplate?, capabilities?[] }`；validate 形 `validation { severity?, shortText?, ok }`（`ok` = 创建会被接受）。
-- **真机要点**（deloitte-kic）：目录 559 个类型；`objtype` 要完整 ADT 形式（如 `PROG/P`）、`packagename` 必填；重名由后端以 HTTP 400 异常回传，工具转为校验失败结果。
+创建侧发现，**单工具两形**：**不传 `name`** = 后端权威的可创建对象类型目录（`POST /repository/typestructure`：标签、名称最大长度、URI 模板、每类型的 create/validate capabilities——回答「在这个系统上我能建什么」）；**传 `name` + `type`** = 服务端创建前校验（dry run：重名、命名空间与保留名；`SEVERITY=ERROR` = 这样建会失败）。只读——校验绝不写入。另有 5 个只读发现模式（`bindingTypes` / `packageValueHelp` / `generators` / `bdefImplementationTypes` / `classificationTypes`）。
+- **入参**：list 形：`category`（只列该类别）；validate 形：`name`、`type`（短码或完整 ADT 形式，如 CLAS / `PROG/P`）、`description`、`packageName`、`parentName`（FUNC 的函数组）、**`behaviorDefinition` / `superClass` / `template`**（CLAS/INTF，B1：分别以同名 query 参数透传给 `/oo/validation/objectname`；真机对错误 BDEF（400 BehaviorImplementationGenerationError）/不存在超类（400 InvalidClifName）/不可用模板均回 400，工具转为校验失败）；`bindingTypes: true`（F12，服务绑定类型目录）；`packageValueHelp`（A28，`softwarecomponents|transportlayers|applicationcomponents|translationrelevances|abaplanguageversions`）；**`generators: true`**（RAP/业务配置对象生成器列表：`/repository/generators` Atom feed → id/title/summary/links[] {rel,href,type?}）；**`generator` + `generatorPart`（`content` 默认 | `schema` | `uiconfig`，+ `referencedObject`（被引用对象 URI，content 必填））**：按 feed 里的 link 读取某生成器资源（JSON，content = 向导预填正文、schema = JSON Schema、uiconfig = `sap.adt.*` 表单标注）；**`bdefImplementationTypes: true`（+ `entityName`）**：BDEF 实现类型值 named-item 列表（`/bo/behaviordefinitions/implementationtypevalues{?name}`；kic 无 name 空表、`I_SALESORDERITEM` → `Managed;Unmanaged`、不适合建 BDEF 的实体回 422，工具转成带引导的错误）；**`classificationTypes: true`**：分类 API 支持的对象类型名（`/classifications/api/supportedTypes`；kic 18 项）。
+- **返回**：list 形 `count, types[] { objectType, label?, category?, nameMaxLength?, parentObjectType?, uriTemplate?, capabilities?[] }`；validate 形 `validation { severity?, shortText?, ok }`（`ok` = 创建会被接受）；`bindingTypes` 形 `bindingTypeCount, bindingTypes[]`；`packageValueHelp` 形 `packageValueHelp { kind, count, items[] }`；generators 形 `generatorCount, generators[]`；generator 读形 `generator { id, part, referencedObject?, contentType, bytes, data{} }`；bdefImplementationTypes 形 `bdefImplementationTypes { entityName?, count, items[] { name, description?, data? } }`；classificationTypes 形 `classificationTypes { count, items[] }`。
+- **真机要点**（deloitte-kic）：目录 559 个类型；`objtype` 要完整 ADT 形式（如 `PROG/P`）、`packagename` 必填；重名由后端以 HTTP 400 异常回传，工具转为校验失败结果。RAP 生成器 feed 需 `Accept: application/atom+xml;type=feed`（3 项：smbc / uiservice / webapiservice）；content 缺 `referencedObject` 回 400（`Parameter referencedObject could not be found`）；`uiservice` content 默认 `bindingType: OData V4 - UI`、`webapiservice` 为 `OData V4 - Web API`；schema 均为 JSON Schema（`rapassistant.json` / `mbcassistant.json`）。
 ## 3. 对象 CRUD — fs_ops 四工具（4）
 
 > A 组处置（0.9.0）：原 9 个 CRUD 工具（read/write/edit_object、create/delete_object、read/write_structure、package_content、crud 门面）已并为下面四个工具的内部引擎——签名统一 `(type, name)`，**端点由工具层解析，永不传 URI**。
