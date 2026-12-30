@@ -33,7 +33,7 @@ import {
   type FsVerb,
 } from '../fsmatrix.js';
 import { typeRegistryRow } from '../typeregistry.js';
-import { DESTINATION_PARAM, assertObjectEditable, destinationOf, optStr, resolveToolObject, sessionCwd, text, type ToolDeps } from './common.js';
+import { DESTINATION_PARAM, assertExplicitTransport, assertObjectEditable, destinationOf, optStr, resolveToolObject, sessionCwd, text, type ToolDeps } from './common.js';
 import { renderStructure } from './structure.js';
 import type { RoutableTool } from './crud.js';
 
@@ -203,7 +203,79 @@ export function fsOpsTools(deps: ToolDeps, tools: Map<string, RoutableTool>) {
     // whitelisted wrapper FMs in $TMP group ZADT_RFC_TOOLS — docs/tool-reference.md §14).
     'write:dynpro': writeDynpro,
     'delete:dynpro': deleteDynpro,
+    // SRVB service binding (F13): create the binding document + activate it.
+    'write:binding': writeBinding,
   };
+
+  /**
+   * write on SRVB — create the service binding document (needs
+   * `serviceDefinition` + `bindingType` ODATA V2/V4) and activate it in the
+   * same call: the OData publish/unpublish jobs refuse an inactive binding.
+   */
+  async function writeBinding(args: Record<string, unknown>, exec: unknown): Promise<Record<string, unknown>> {
+    const signal = (exec as { signal?: AbortSignal }).signal;
+    const row = typeRegistryRow((optStr(args.type) ?? '').toUpperCase());
+    if (!row || row.type !== 'SRVB') {
+      throw new Error('adt_object_write: the binding engine is implemented for SRVB only');
+    }
+    const name = (optStr(args.name) ?? '').toUpperCase();
+    const description = optStr(args.description) ?? name;
+    const packageName = (optStr(args.packageName) ?? '$TMP').toUpperCase();
+    const serviceDefinition = (optStr(args.serviceDefinition) ?? '').toUpperCase();
+    if (!serviceDefinition) {
+      throw new Error("adt_object_write: SRVB needs `serviceDefinition` (the SRVD name to bind, e.g. ZMY_SERVICE)");
+    }
+    const bt = (optStr(args.bindingType) ?? '').toUpperCase().replace(/[\s_-]+/g, '');
+    const bindingType = bt === 'ODATAV2' || bt === 'V2' ? ('ODATA_V2' as const)
+      : bt === 'ODATAV4' || bt === 'V4' ? ('ODATA_V4' as const)
+        : undefined;
+    if (!bindingType) {
+      throw new Error(
+        "adt_object_write: SRVB `bindingType` must be ODATA V2 or ODATA V4 (the binding kinds this engine has verified)",
+      );
+    }
+    const entry = await registry.require(destinationOf(args), sessionCwd(exec));
+    entry.policy.assertEditAllowed(packageName, 'adt_object_write (SRVB)');
+    const transport = optStr(args.transport);
+    assertExplicitTransport(entry.policy, transport, 'adt_object_write (SRVB)', name);
+    const created = await entry.client.createSrvb(
+      {
+        name,
+        description,
+        packageName,
+        transport,
+        serviceDefinition,
+        bindingType,
+        serviceVersion: optStr(args.serviceVersion),
+      },
+      { signal },
+    );
+    if (created.transport && created.transport !== transport) {
+      entry.policy.assertTransportUsage(created.transport, `adt_object_write (SRVB ${name})`);
+    }
+    // A created binding is INACTIVE — activate it so the publish job accepts it.
+    const activation = await entry.client.activate(
+      [{ uri: created.uri, type: 'SRVB/SVB', name, category: 'SRVB' }],
+      { transport, signal },
+    );
+    const issues = activation.items
+      .filter((i) => i.status !== 'SUCCESS' && i.status !== 'OK')
+      .map((i) => i.message)
+      .filter((m): m is string => Boolean(m));
+    return {
+      uri: created.uri,
+      name,
+      created: true,
+      activated: activation.success,
+      via: 'binding',
+      bindingType,
+      serviceDefinition,
+      ...(issues.length ? { messages: issues } : {}),
+      ...(activation.success
+        ? {}
+        : { note: 'binding created but activation did not succeed — activate it with adt_activate before publish' }),
+    };
+  }
 
   /**
    * part:'dynpro' write — create or (with override:true) replace one classic
@@ -347,7 +419,7 @@ export function fsOpsTools(deps: ToolDeps, tools: Map<string, RoutableTool>) {
     // to the textelements engine; 'meta' (D1) and 'outline' (D4) route
     // through the source-read engine, which serves those faces directly.
     const part = optStr(args.part) ?? 'source';
-    const PARTS = ['source', 'textelements', 'meta', 'outline', 'boStructure', 'validation', 'dynpro', 'cua'];
+    const PARTS = ['source', 'textelements', 'meta', 'outline', 'boStructure', 'validation', 'dynpro', 'cua', 'dependencies'];
     if (!PARTS.includes(part)) {
       throw new Error(`adt_object_read: unknown part '${part}' (${PARTS.filter((p) => p !== 'source').join(', ')} or source)`);
     }
@@ -368,7 +440,7 @@ export function fsOpsTools(deps: ToolDeps, tools: Map<string, RoutableTool>) {
         ? 'textelements'
         : dynproWriteFace
           ? 'dynpro'
-          : part === 'meta' || part === 'outline' || part === 'boStructure' || part === 'validation' || part === 'dynpro' || part === 'cua'
+          : part === 'meta' || part === 'outline' || part === 'boStructure' || part === 'validation' || part === 'dynpro' || part === 'cua' || part === 'dependencies'
             ? 'source'
             : cell.via!;
     if (part === 'source' && cell.status !== 'yes') throw new Error(fsUnsupportedMessage(verb, row.type));
@@ -419,6 +491,9 @@ export function fsOpsTools(deps: ToolDeps, tools: Map<string, RoutableTool>) {
         ...transportParam,
         override: { type: 'boolean', description: 'false (default): exists → error suggesting override; true: locked overwrite (server-hash checked).' },
         screen: { type: 'string', description: "part:'dynpro': classic Dynpro screen number (e.g. 0100)." },
+        bindingType: { type: 'string', description: "SRVB: binding kind — ODATA V2 or ODATA V4 (default none: required for SRVB)." },
+        serviceDefinition: { type: 'string', description: 'SRVB: the active SRVD (service definition) name to bind.' },
+        serviceVersion: { type: 'string', description: "SRVB: service version (default 0001)." },
         dynpro: {
           type: 'object',
           additionalProperties: true,
@@ -468,7 +543,7 @@ export function fsOpsTools(deps: ToolDeps, tools: Map<string, RoutableTool>) {
         part: {
           type: 'string',
           description:
-            "Which face to read: 'source' (default — source/typed JSON/package content by type), 'textelements' (PROG/REPT: textpool rows I/S/H), 'meta' (object metadata attributes), 'outline' (declaration symbols with line numbers), 'boStructure' (BDEF: entities + enabled operations parsed from source), 'validation' (BDEF: read-only validation dry-run of the saved source), 'dynpro' (PROG + screen: classic Dynpro screen over the RFC toolkit), or 'cua' (PROG: classic GUI statuses/titles/functions/menus over the RFC toolkit).",
+            "Which face to read: 'source' (default — source/typed JSON/package content by type), 'textelements' (PROG/REPT: textpool rows I/S/H), 'meta' (object metadata attributes), 'outline' (declaration symbols with line numbers), 'boStructure' (BDEF: entities + enabled operations parsed from source), 'validation' (BDEF: read-only validation dry-run of the saved source), 'dynpro' (PROG + screen: classic Dynpro screen over the RFC toolkit), 'cua' (PROG: classic GUI statuses/titles/functions/menus over the RFC toolkit), or 'dependencies' (DDLS: CDS dependency graph).",
         },
         version: { type: 'string', description: 'active | inactive | saved | latest.' },
         context: { type: 'boolean', description: 'CLAS/INTF (P2): dependency-contract prologue.' },
@@ -477,6 +552,7 @@ export function fsOpsTools(deps: ToolDeps, tools: Map<string, RoutableTool>) {
         packageName: { type: 'string', description: "part:'validation': BDEF package for the dry-run (default: object package or $TMP)." },
         targetName: { type: 'string', description: "part:'validation': validate the saved source under a NEW name (pre-create dry-run; defaults to the object name, which answers 'already exists' for an existing BDEF)." },
         screen: { type: 'string', description: "part:'dynpro': classic Dynpro screen number (e.g. 0100). Reads via the whitelisted RFC FM Z_ADT_DYNPRO_READ on a bridge destination." },
+        addMetrics: { type: 'boolean', description: "part:'dependencies': ask the CDS dependency analyzer for metrics (addMetrics=true)." },
         raw: { type: 'boolean', description: 'Structured types: include the raw wire XML.' },
         ...DESTINATION_PARAM,
       },
@@ -529,6 +605,20 @@ export function fsOpsTools(deps: ToolDeps, tools: Map<string, RoutableTool>) {
                 ? 'boStructure: no define behavior blocks found'
                 : bo.map((e) => `- ${e.entity}${e.alias ? ` alias ${e.alias}` : ''}: ${e.operations.join(', ') || '(no standard operations)'}`).join('\n'),
             );
+          }
+          if (value.dependencies !== undefined && typeof value.dependencies === 'object') {
+            const g = value.dependencies as {
+              root?: string;
+              directCount?: number;
+              nodes?: Array<{ name: string; type: string; relation: string; depth: number }>;
+            };
+            const lines = [
+              `CDS dependencies of ${String(value.name)}${g.root ? ` (root ${g.root})` : ''}: ${g.nodes?.length ?? 0} node(s), ${g.directCount ?? 0} direct`,
+              ...(g.nodes ?? []).map(
+                (n) => `${'  '.repeat(n.depth)}- ${n.name} [${n.type}]${n.relation ? ` (${n.relation})` : ''}`,
+              ),
+            ];
+            return text(lines.join('\n'));
           }
           if (value.cua !== undefined && typeof value.cua === 'object') {
             const cua = value.cua as {

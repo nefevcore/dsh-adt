@@ -5,9 +5,10 @@ import { LockLedger } from '../lib/locks.js';
 import { DebuggerManager } from '../lib/debugger.js';
 import { builtinDefaults } from '../lib/config.js';
 import { assembleAdtTools } from '../lib/index.js';
-import { boStructureOf, parseCuaTables } from '../lib/tools/read.js';
+import { boStructureOf, parseCuaTables, parseCdsDependencies } from '../lib/tools/read.js';
 import { dynproFieldLines } from '../lib/tools/fsops.js';
 import { ALLOWED_RFC_FUNCTIONS } from '../lib/bridge.js';
+import { fsCell } from '../lib/fsmatrix.js';
 
 const exec = { signal: undefined } as never;
 const fakeCtx = { get: () => undefined } as never;
@@ -165,5 +166,50 @@ test("dynpro write requires a numeric screen; edit part:'dynpro' points at write
         exec,
       ),
     /part 'dynpro' is not an edit face/,
+  );
+});
+
+test('parseCdsDependencies parses the nested elementInfo tree with depth', () => {
+  const xml = `<?xml version="1.0" encoding="utf-8"?><abapsource:elementInfo adtcore:uri="/sap/bc/adt/ddic/ddl/sources/i_salesorderitem" adtcore:type="DDLS/DF" adtcore:name="I_SALESORDERITEM" xmlns:abapsource="http://www.sap.com/adt/abapsource" xmlns:adtcore="http://www.sap.com/adt/core"><abapsource:properties><abapsource:entry abapsource:key="TYPE">CDS_VIEW</abapsource:entry><abapsource:entry abapsource:key="RELATION"/><abapsource:entry abapsource:key="ENTITY_NAME">I_SalesOrderItem</abapsource:entry><abapsource:entry abapsource:key="DB_EXISTS">X</abapsource:entry><abapsource:entry abapsource:key="AC_STATE">DEFINED</abapsource:entry></abapsource:properties><abapsource:elementInfo adtcore:uri="/sap/bc/adt/ddic/ddl/sources/i_salesdocumentitem" adtcore:type="DDLS/DF" adtcore:name="I_SALESDOCUMENTITEM"><abapsource:properties><abapsource:entry abapsource:key="TYPE">CDS_VIEW</abapsource:entry><abapsource:entry abapsource:key="RELATION">FROM</abapsource:entry></abapsource:properties><abapsource:elementInfo adtcore:uri="/sap/bc/adt/ddic/tables/vbap" adtcore:type="TABL/DT" adtcore:name="VBAP"><abapsource:properties><abapsource:entry abapsource:key="TYPE">TABLE</abapsource:entry><abapsource:entry abapsource:key="RELATION">LEFT_OUTER_JOIN</abapsource:entry></abapsource:properties></abapsource:elementInfo></abapsource:elementInfo></abapsource:elementInfo>`;
+  const g = parseCdsDependencies(xml);
+  assert.equal(g.root, 'I_SALESORDERITEM');
+  assert.equal(g.nodes.length, 3);
+  assert.equal(g.directCount, 1);
+  assert.deepEqual(g.nodes.map((n) => `${n.depth}:${n.name}:${n.relation}`), [
+    '0:I_SALESORDERITEM:',
+    '1:I_SALESDOCUMENTITEM:FROM',
+    '2:VBAP:LEFT_OUTER_JOIN',
+  ]);
+  assert.equal(g.nodes[0]!.acState, 'DEFINED');
+  assert.equal(g.nodes[0]!.dbExists, 'X');
+  assert.equal(g.nodes[2]!.type, 'TABL/DT');
+});
+
+test('SRVB matrix: write and delete are yes cells (F13), read stays yes', () => {
+  assert.equal(fsCell('write', 'SRVB')!.status, 'yes');
+  assert.equal(fsCell('write', 'SRVB')!.via, 'binding');
+  assert.equal(fsCell('delete', 'SRVB')!.status, 'yes');
+  assert.equal(fsCell('read', 'SRVB')!.status, 'yes');
+});
+
+test('SRVB write requires serviceDefinition and bindingType ODATA V2/V4', async () => {
+  await assert.rejects(
+    () => by.get('adt_object_write')!.execute({ type: 'SRVB', name: 'ZSRVB_NEW', description: 'x', packageName: '$TMP' }, exec),
+    /needs `serviceDefinition`/,
+  );
+  await assert.rejects(
+    () =>
+      by.get('adt_object_write')!.execute(
+        { type: 'SRVB', name: 'ZSRVB_NEW', description: 'x', packageName: '$TMP', serviceDefinition: 'ZSRVD', bindingType: 'INA' },
+        exec,
+      ),
+    /must be ODATA V2 or ODATA V4/,
+  );
+});
+
+test('adt_activate rejects unknown action before touching the backend', async () => {
+  await assert.rejects(
+    () => by.get('adt_activate')!.execute({ objects: [{ type: 'PROG', name: 'ZPROG_DEMO' }], action: 'bogus' }, exec),
+    /unknown action/,
   );
 });

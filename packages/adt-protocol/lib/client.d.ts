@@ -486,6 +486,59 @@ export declare class AdtClient {
         allowedAction?: string;
     }>;
     /**
+     * Create a service binding (SRVB) — the RAP binding document POST
+     * (`businessservices/bindings`, servicebinding.v2+xml, REAL-SYSTEM
+     * EVIDENCE deloitte-kic S4C 2026-12-30, ODATA V2). The binding starts
+     * INACTIVE: activate it (`activate([{uri, type:'SRVB/SVB', name,
+     * category:'SRVB'}])`) before the publish job accepts it — the job answers
+     * "Service Binding <name> does not exist" for an inactive binding.
+     */
+    createSrvb(request: {
+        name: string;
+        description: string;
+        language?: string;
+        packageName: string;
+        transport?: string;
+        serviceDefinition: string;
+        bindingType: 'ODATA_V2' | 'ODATA_V4';
+        serviceVersion?: string;
+    }, options?: {
+        signal?: AbortSignal;
+    }): Promise<{
+        uri: string;
+        name: string;
+        transport?: string;
+    }>;
+    /**
+     * Run the OData V2 publish / unpublish job of a service binding
+     * (`/businessservices/odatav2/(un)publishjobs`). The job body is the
+     * binding's `adtcore:objectReferences` document sent as
+     * `application/vnd.sap.as+xml`; the answer is an asx StatusMessage
+     * (SEVERITY OK/ERROR + SHORT_TEXT/LONG_TEXT) — a 200 can still carry
+     * SEVERITY=ERROR, so callers must read `ok`, not the HTTP status.
+     */
+    publishSrvb(name: string, options: {
+        action: 'publish' | 'unpublish';
+        version?: string;
+        signal?: AbortSignal;
+    }): Promise<{
+        severity: string;
+        shortText: string;
+        longText: string;
+        ok: boolean;
+    }>;
+    /**
+     * CDS dependency graph (F2): `GET /ddic/ddl/dependencies/graphdata?ddlsourceName=…`.
+     * Accept `application/vnd.sap.adt.ddl.SQLDependencyModel.v3+xml`; returns the
+     * raw elementInfo-tree XML (parsed in adt-core). Verified on deloitte-kic S4C
+     * for classic CDS views; view entities ("define view entity") answer 400
+     * "Dependencies can only be calculated for CDS views".
+     */
+    cdsDependencies(name: string, options?: {
+        addMetrics?: boolean;
+        signal?: AbortSignal;
+    }): Promise<string>;
+    /**
      * Arbitrary read-only GET under /sap/bc/adt (A4). Only GET is supported;
      * the caller (adt_call) enforces the path allowlist.
      */

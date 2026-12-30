@@ -74,6 +74,33 @@ export declare function parseCuaTables(raw: Record<string, unknown>): {
     menus: CuaMenu[];
     messages: string[];
 };
+/** One node of the CDS dependency graph (F2, SQLDependencyModel v3 elementInfo tree). */
+export interface CdsDependencyNode {
+    name: string;
+    type: string;
+    uri: string;
+    relation: string;
+    entityName: string;
+    nodeName: string;
+    dbExists: string;
+    acState: string;
+    hasDcl: string;
+    /** 0 = the view itself, 1 = directly used entity, 2 = transitive … */
+    depth: number;
+    properties: Record<string, string>;
+}
+/**
+ * Parse the elementInfo-tree XML the dependency graph endpoint returns
+ * (`/ddic/ddl/dependencies/graphdata`, SQLDependencyModel v3): a nested
+ * `elementInfo` tree where each node carries adtcore:name/type/uri plus an
+ * `abapsource:properties` block (TYPE, RELATION, ENTITY_NAME, NODE_NAME,
+ * DB_EXISTS, AC_STATE, HAS_DCL).
+ */
+export declare function parseCdsDependencies(xml: string): {
+    nodes: CdsDependencyNode[];
+    directCount: number;
+    root?: string;
+};
 /**
  * Local BO structure of a BDEF source (F9 fallback/implementation):
  * `define behavior for <Entity> [alias <Alias>]` blocks and their enabled

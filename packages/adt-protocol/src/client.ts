@@ -1846,6 +1846,131 @@ export class AdtClient {
   }
 
   /**
+   * Create a service binding (SRVB) — the RAP binding document POST
+   * (`businessservices/bindings`, servicebinding.v2+xml, REAL-SYSTEM
+   * EVIDENCE deloitte-kic S4C 2026-12-30, ODATA V2). The binding starts
+   * INACTIVE: activate it (`activate([{uri, type:'SRVB/SVB', name,
+   * category:'SRVB'}])`) before the publish job accepts it — the job answers
+   * "Service Binding <name> does not exist" for an inactive binding.
+   */
+  async createSrvb(
+    request: {
+      name: string;
+      description: string;
+      language?: string;
+      packageName: string;
+      transport?: string;
+      serviceDefinition: string;
+      bindingType: 'ODATA_V2' | 'ODATA_V4';
+      serviceVersion?: string;
+    },
+    options: { signal?: AbortSignal } = {},
+  ): Promise<{ uri: string; name: string; transport?: string }> {
+    const name = request.name.toUpperCase();
+    const lang = escapeXml(request.language ?? this.destination.language ?? 'EN');
+    const svd = request.serviceDefinition.toUpperCase();
+    const bindingVersion = request.bindingType === 'ODATA_V4' ? 'V4' : 'V2';
+    const body =
+      `<?xml version="1.0" encoding="UTF-8"?>\n` +
+      `<srvb:serviceBinding xmlns:srvb="http://www.sap.com/adt/ddic/ServiceBindings" xmlns:adtcore="http://www.sap.com/adt/core" ` +
+      `adtcore:name="${escapeXml(name)}" adtcore:type="SRVB/SVB" adtcore:description="${escapeXml(request.description)}" ` +
+      `adtcore:language="${lang}" adtcore:masterLanguage="${lang}" srvb:contract="C2">\n` +
+      `  <adtcore:packageRef adtcore:name="${escapeXml(request.packageName)}"/>\n` +
+      `  <srvb:services srvb:name="${escapeXml(name)}">\n` +
+      `    <srvb:content srvb:version="${escapeXml(request.serviceVersion ?? '0001')}" srvb:minorVersion="0" srvb:patchVersion="0" srvb:buildVersion="" srvb:releaseState="NOT_RELEASED">\n` +
+      `      <srvb:serviceDefinition adtcore:uri="/sap/bc/adt/ddic/srvd/sources/${escapeXml(svd.toLowerCase())}" adtcore:type="SRVD/SRV" adtcore:name="${escapeXml(svd)}"/>\n` +
+      `      <srvb:bindingTypeData><adtcore:content adtcore:encoding="base64"/></srvb:bindingTypeData>\n` +
+      `    </srvb:content>\n` +
+      `  </srvb:services>\n` +
+      `  <srvb:binding srvb:type="ODATA" srvb:version="${bindingVersion}" srvb:category="1">\n` +
+      `    <srvb:implementation adtcore:name="${escapeXml(name)}"/>\n` +
+      `  </srvb:binding>\n` +
+      `</srvb:serviceBinding>`;
+    const query = this.baseQuery({
+      package: request.packageName,
+      ...(request.transport ? { corrNr: request.transport } : {}),
+    });
+    const ct = 'application/vnd.sap.adt.businessservices.servicebinding.v2+xml';
+    const res = await this.request({
+      method: 'POST',
+      path: `${ADT_BASE_PATH}/businessservices/bindings${toQuery(query)}`,
+      body,
+      contentType: ct,
+      accept: `${ct}, */*`,
+      stateful: true,
+      timeoutMs: 120_000,
+      signal: options.signal,
+    });
+    const uri = res.headers.get('location') ?? `/sap/bc/adt/businessservices/bindings/${name.toLowerCase()}`;
+    return { uri, name, transport: request.transport ?? parseCorrNr(res.text) };
+  }
+
+  /**
+   * Run the OData V2 publish / unpublish job of a service binding
+   * (`/businessservices/odatav2/(un)publishjobs`). The job body is the
+   * binding's `adtcore:objectReferences` document sent as
+   * `application/vnd.sap.as+xml`; the answer is an asx StatusMessage
+   * (SEVERITY OK/ERROR + SHORT_TEXT/LONG_TEXT) — a 200 can still carry
+   * SEVERITY=ERROR, so callers must read `ok`, not the HTTP status.
+   */
+  async publishSrvb(
+    name: string,
+    options: { action: 'publish' | 'unpublish'; version?: string; signal?: AbortSignal },
+  ): Promise<{ severity: string; shortText: string; longText: string; ok: boolean }> {
+    const upper = name.toUpperCase();
+    const query = this.baseQuery({ servicename: upper, serviceversion: options.version ?? '0001' });
+    const uri = `/sap/bc/adt/businessservices/bindings/${upper.toLowerCase()}`;
+    const body =
+      `<?xml version="1.0" encoding="UTF-8"?><adtcore:objectReferences xmlns:adtcore="http://www.sap.com/adt/core">` +
+      `<adtcore:objectReference adtcore:uri="${escapeXml(uri)}" adtcore:type="SRVB/SVB" adtcore:name="${escapeXml(upper)}"/>` +
+      `</adtcore:objectReferences>`;
+    const res = await this.request({
+      method: 'POST',
+      path: `${ADT_BASE_PATH}/businessservices/odatav2/${options.action === 'publish' ? 'publishjobs' : 'unpublishjobs'}${toQuery(query)}`,
+      body,
+      contentType: 'application/vnd.sap.as+xml',
+      accept: 'application/vnd.sap.as+xml, */*',
+      stateful: true,
+      timeoutMs: 300_000,
+      signal: options.signal,
+    });
+    const pick = (tag: string): string => {
+      const m = new RegExp('<' + tag + '>([^<]*)</' + tag + '>').exec(res.text);
+      return m?.[1] ? m[1].replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&').trim() : '';
+    };
+    const severity = pick('SEVERITY').toUpperCase();
+    return {
+      severity,
+      shortText: pick('SHORT_TEXT'),
+      longText: pick('LONG_TEXT'),
+      ok: severity === 'OK' || severity === '',
+    };
+  }
+
+  /**
+   * CDS dependency graph (F2): `GET /ddic/ddl/dependencies/graphdata?ddlsourceName=…`.
+   * Accept `application/vnd.sap.adt.ddl.SQLDependencyModel.v3+xml`; returns the
+   * raw elementInfo-tree XML (parsed in adt-core). Verified on deloitte-kic S4C
+   * for classic CDS views; view entities ("define view entity") answer 400
+   * "Dependencies can only be calculated for CDS views".
+   */
+  async cdsDependencies(
+    name: string,
+    options: { addMetrics?: boolean; signal?: AbortSignal } = {},
+  ): Promise<string> {
+    const query = this.baseQuery({
+      ddlsourceName: name.toUpperCase(),
+      ...(options.addMetrics ? { addMetrics: 'true' } : {}),
+    });
+    const res = await this.request({
+      path: `${ADT_BASE_PATH}/ddic/ddl/dependencies/graphdata${toQuery(query)}`,
+      accept: 'application/vnd.sap.adt.ddl.SQLDependencyModel.v3+xml',
+      signal: options.signal,
+    });
+    return res.text;
+  }
+
+  /**
    * Arbitrary read-only GET under /sap/bc/adt (A4). Only GET is supported;
    * the caller (adt_call) enforces the path allowlist.
    */

@@ -199,6 +199,84 @@ export function parseCuaTables(raw: Record<string, unknown>): {
   return { statuses, titles, functions, menus, messages };
 }
 
+/** One node of the CDS dependency graph (F2, SQLDependencyModel v3 elementInfo tree). */
+export interface CdsDependencyNode {
+  name: string;
+  type: string;
+  uri: string;
+  relation: string;
+  entityName: string;
+  nodeName: string;
+  dbExists: string;
+  acState: string;
+  hasDcl: string;
+  /** 0 = the view itself, 1 = directly used entity, 2 = transitive … */
+  depth: number;
+  properties: Record<string, string>;
+}
+
+/**
+ * Parse the elementInfo-tree XML the dependency graph endpoint returns
+ * (`/ddic/ddl/dependencies/graphdata`, SQLDependencyModel v3): a nested
+ * `elementInfo` tree where each node carries adtcore:name/type/uri plus an
+ * `abapsource:properties` block (TYPE, RELATION, ENTITY_NAME, NODE_NAME,
+ * DB_EXISTS, AC_STATE, HAS_DCL).
+ */
+export function parseCdsDependencies(xml: string): {
+  nodes: CdsDependencyNode[];
+  directCount: number;
+  root?: string;
+} {
+  const nodes: CdsDependencyNode[] = [];
+  const tagRe = /<((?:[\w.-]+:)?)elementInfo\b([^>]*?)(\/?)>|<\/(?:[\w.-]+:)?elementInfo>/g;
+  let depth = 0;
+  let m: RegExpExecArray | null;
+  while ((m = tagRe.exec(xml))) {
+    const isClose = m[0].startsWith('</');
+    if (isClose) {
+      depth = Math.max(0, depth - 1);
+      continue;
+    }
+    const attrs = m[2] ?? '';
+    const selfClosed = m[3] === '/';
+    const nodeDepth = depth;
+    if (!selfClosed) depth++;
+    const rest = xml.slice(tagRe.lastIndex);
+    const propsMatch = /^\s*<(?:[\w.-]+:)?properties\b[^>]*>([\s\S]*?)<\/(?:[\w.-]+:)?properties>/.exec(rest);
+    const properties: Record<string, string> = {};
+    if (propsMatch?.[1]) {
+      const entryRe = /<(?:[\w.-]+:)?entry\b([^>]*?)(?:\/>|>([\s\S]*?)<\/(?:[\w.-]+:)?entry>)/g;
+      let em: RegExpExecArray | null;
+      while ((em = entryRe.exec(propsMatch[1]))) {
+        const key = /\bkey="([^"]*)"/.exec(em[1] ?? '')?.[1];
+        if (key === undefined) continue;
+        const value = (em[2] ?? '').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&').trim();
+        properties[key] = value;
+      }
+    }
+    const attrOf = (local: string): string => {
+      const r = new RegExp('(?:[\\w.-]+:)?' + local + '="([^"]*)"').exec(attrs);
+      return r?.[1] ?? '';
+    };
+    nodes.push({
+      name: attrOf('name'),
+      type: attrOf('type'),
+      uri: attrOf('uri'),
+      relation: properties['RELATION'] ?? '',
+      entityName: properties['ENTITY_NAME'] ?? '',
+      nodeName: properties['NODE_NAME'] ?? '',
+      dbExists: properties['DB_EXISTS'] ?? '',
+      acState: properties['AC_STATE'] ?? '',
+      hasDcl: properties['HAS_DCL'] ?? '',
+      depth: nodeDepth,
+      properties,
+    });
+  }
+  const root = nodes.find((n) => n.depth === 0 && n.relation === '')?.name ?? nodes[0]?.name;
+  const directCount = nodes.filter((n) => n.depth === 1).length;
+  return { nodes, directCount, root };
+}
+
 /**
  * Local BO structure of a BDEF source (F9 fallback/implementation):
  * `define behavior for <Entity> [alias <Alias>]` blocks and their enabled
@@ -312,8 +390,9 @@ export function readTools(deps: ToolDeps, ctx?: ToolHost) {
       },
       part: {
         type: 'string',
-        description: "Read face: 'source' (default), 'meta' (object metadata attributes), 'outline' (local symbol table with line numbers), or the classic GUI faces 'dynpro' (PROG + screen, needs a bridge destination) / 'cua' (PROG GUI statuses/titles/functions/menus, needs a bridge destination).",
+        description: "Read face: 'source' (default), 'meta' (object metadata attributes), 'outline' (local symbol table with line numbers), 'dependencies' (DDLS: CDS dependency graph), or the classic GUI faces 'dynpro' (PROG + screen, needs a bridge destination) / 'cua' (PROG GUI statuses/titles/functions/menus, needs a bridge destination).",
       },
+      addMetrics: { type: 'boolean', description: "part:'dependencies' — ask the dependency analyzer for metrics (addMetrics=true)." },
       version: {
         type: 'string',
         description: "Source version: 'active', 'inactive', 'saved'/'latest' (current source), or a historical version id from adt_object_versions.",
@@ -404,9 +483,28 @@ export function readTools(deps: ToolDeps, ctx?: ToolHost) {
             description: "part:'cua' — classic GUI statuses/titles/functions/menus (CUA) read over the RFC toolkit.",
             additionalProperties: true,
           },
+          dependencies: {
+            type: 'object',
+            description: "part:'dependencies' — CDS dependency graph (DDLS): { nodes[{name,type,uri,relation,depth,...}], directCount, root }.",
+            additionalProperties: true,
+          },
         },
       },
       render: (_args, value) => {
+        if (value.dependencies !== undefined && typeof value.dependencies === 'object') {
+          const g = value.dependencies as {
+            root?: string;
+            directCount?: number;
+            nodes?: Array<{ name: string; type: string; relation: string; depth: number }>;
+          };
+          const lines = [
+            `CDS dependencies of ${String(value.name)}${g.root ? ` (root ${g.root})` : ''}: ${g.nodes?.length ?? 0} node(s), ${g.directCount ?? 0} direct`,
+            ...(g.nodes ?? []).map(
+              (n) => `${'  '.repeat(n.depth)}- ${n.name} [${n.type}]${n.relation ? ` (${n.relation})` : ''}`,
+            ),
+          ];
+          return text(lines.join('\n'));
+        }
         if (value.cua !== undefined && typeof value.cua === 'object') {
           const cua = value.cua as {
             found: boolean;
@@ -593,6 +691,26 @@ export function readTools(deps: ToolDeps, ctx?: ToolHost) {
           } as unknown as Record<string, JsonValue>,
         };
       }
+      if (part === 'dependencies') {
+        if (category !== 'DDLS') {
+          throw new Error(`adt_read_object: part 'dependencies' is implemented for DDLS only (got ${category || ref.type})`);
+        }
+        const xml = await entry.client.cdsDependencies(ref.name, {
+          addMetrics: (args as Record<string, unknown>).addMetrics === true,
+          signal: exec.signal,
+        });
+        const graph = parseCdsDependencies(xml);
+        return {
+          uri: ref.uri,
+          name: ref.name,
+          type: ref.type,
+          source: '',
+          startLine: 1,
+          endLine: 0,
+          totalLines: 0,
+          dependencies: graph as unknown as Record<string, JsonValue>,
+        };
+      }
       if (part === 'boStructure') {
         const bdefSource = (await entry.client.readSource(ref.uri, { signal: exec.signal })).source;
         const boStructure = boStructureOf(bdefSource);
@@ -640,7 +758,7 @@ export function readTools(deps: ToolDeps, ctx?: ToolHost) {
         };
       }
       if (part !== 'source') {
-        throw new Error(`adt_read_object: unknown part '${part}' (source, meta, outline, boStructure, validation, dynpro, cua or textelements)`);
+        throw new Error(`adt_read_object: unknown part '${part}' (source, meta, outline, boStructure, validation, dynpro, cua, dependencies or textelements)`);
       }
 
       // ---- version selection (D3) -----------------------------------------

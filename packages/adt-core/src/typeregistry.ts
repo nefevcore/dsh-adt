@@ -302,16 +302,16 @@ const ROWS: readonly TypeRegistryRow[] = [
     editMode: 'binding',
     createEndpoint: '/businessservices/bindings',
     activates: 'publish',
-    note: 'Create needs bindingType (ODATA V2 / ina_v1 / sql1) + serviceDefinition; activate = publish.',
+    note: 'Create needs bindingType (ODATA V2 / ODATA V4) + serviceDefinition; create activates the binding; publish/unpublish via adt_activate (action publish|unpublish).',
     verbs: {
-      write: { status: 'planned', phase: 3 },
+      write: { status: 'yes' },
       // REAL-SYSTEM EVIDENCE (deloitte-kic S4C, 2026-12-30): read negotiates
       // application/vnd.sap.adt.businessservices.servicebinding.v2+xml (bare —
       // a charset parameter 406s); the document carries srvb:published /
       // srvb:bindingCreated / srvb:allowedAction.
       read: { status: 'yes' },
       edit: { status: 'planned', phase: 3 }, // 🟡 in the plan: structured patch of binding/service-definition refs
-      delete: { status: 'planned', phase: 3 },
+      delete: { status: 'yes' },
     },
   },
   // --- P4: remaining objects -----------------------------------------------

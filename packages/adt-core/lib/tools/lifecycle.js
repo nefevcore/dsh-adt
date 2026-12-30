@@ -96,6 +96,11 @@ export function lifecycleTools(deps) {
             user: { type: 'string', description: 'Inactive-list mode: restrict to this user (default: the logged-on user).' },
             transport: { type: 'string', description: 'Transport request number, e.g. S4HK900001.' },
             checkOnly: { type: 'boolean', description: 'Syntax-check without activating (default false).' },
+            action: {
+                type: 'string',
+                description: "SRVB only (F13): 'publish' | 'unpublish' runs the OData V2 publish/unpublish job of the service binding instead of a normal activation. The binding must be active first (adt_object_write type:'SRVB' activates it).",
+            },
+            serviceVersion: { type: 'string', description: "SRVB publish/unpublish: the service version (default 0001)." },
             ...DESTINATION_PARAM,
         },
         output: activationOutput,
@@ -128,9 +133,19 @@ export function lifecycleTools(deps) {
                 };
             }
             const checkOnly = args.checkOnly === true;
+            const action = trimmedArgStr(args.action)?.toLowerCase();
+            const isServiceJob = action === 'publish' || action === 'unpublish';
+            if (action !== undefined && action !== '' && action !== 'activate' && !isServiceJob) {
+                throw new Error(`adt_activate: unknown action '${action}' (publish | unpublish)`);
+            }
+            if (isServiceJob && checkOnly) {
+                throw new Error('adt_activate: `checkOnly` cannot be combined with action publish/unpublish');
+            }
             // Transport gate (plan §4.6): a real activation on the RFC bridge
             // would answer 200 while being a silent no-op — fail loudly instead.
-            if (!checkOnly)
+            // The publish/unpublish jobs are plain REST jobs (not the activation
+            // endpoint) and are not subject to this gate.
+            if (!checkOnly && !isServiceJob)
                 assertTransportCanActivate(entry);
             const inputs = requireObjectList(args, 'adt_activate');
             // A real activation is a mutation → strict resolution (a near-miss name
@@ -153,6 +168,35 @@ export function lifecycleTools(deps) {
                         signal: exec.signal,
                     });
                 }
+            }
+            // SRVB publish / unpublish job (F13).
+            if (isServiceJob) {
+                const nonSrvb = refs.find((r) => r.category !== 'SRVB');
+                if (nonSrvb) {
+                    throw new Error(`adt_activate: action ${action} is implemented for service bindings (SRVB) only — got ${nonSrvb.name} (${nonSrvb.type})`);
+                }
+                const version = trimmedArgStr(args.serviceVersion);
+                const items = [];
+                let allOk = true;
+                for (const ref of refs) {
+                    const r = await entry.client.publishSrvb(ref.name, { action: action, version, signal: exec.signal });
+                    allOk = allOk && r.ok;
+                    const message = [r.shortText, r.longText].filter(Boolean).join(' — ');
+                    items.push({
+                        name: ref.name,
+                        type: ref.type,
+                        status: r.ok ? 'SUCCESS' : 'ERROR',
+                        message,
+                        errors: r.ok ? [] : [{ text: r.longText || r.shortText || `${action} job answered SEVERITY=${r.severity}` }],
+                    });
+                }
+                const serviceHints = [];
+                if (!allOk) {
+                    serviceHints.push(`${action} failed — the binding must be ACTIVE before the job runs (adt_object_write type:'SRVB' activates it), ` +
+                        'and publish needs the exposed CDS metadata to load (see /IWBEP/ERROR_LOG); a failed publish can leave ' +
+                        'gateway registration rows (IWSG/IWOM/IWSV) behind — clean them in /IWFND/MAINT_SERVICE');
+                }
+                return { success: allOk, items, hints: serviceHints };
             }
             const result = await entry.client.activate(refs, {
                 transport,
