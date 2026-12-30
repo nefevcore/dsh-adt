@@ -60,6 +60,21 @@ export function creatableTypeTools(deps: ToolDeps) {
         description: { type: 'string', description: 'Validate mode: planned description.' },
         packageName: { type: 'string', description: 'Validate mode: target package.' },
         parentName: { type: 'string', description: 'Validate mode: parent object (function group for FUNC children).' },
+        behaviorDefinition: {
+          type: 'string',
+          description:
+            'Validate mode (CLAS/INTF, B1): behavior definition the planned behavior-pool class would implement (query param `behaviorDefinition`; real backends reject an erroneous BDEF — kic: HTTP 400 BehaviorImplementationGenerationError).',
+        },
+        superClass: {
+          type: 'string',
+          description:
+            'Validate mode (CLAS/INTF, B1): planned superclass name (query param `superClass`; real backends reject a nonexistent class — kic: HTTP 400 InvalidClifName).',
+        },
+        template: {
+          type: 'string',
+          description:
+            'Validate mode (CLAS/INTF, B1): ABAP source template name (query param `template`, e.g. IF_BEHAVIOR_CLASS_GENERATION).',
+        },
         category: {
           type: 'string',
           description: 'List mode: only types of this category (as reported by the catalog).',
@@ -476,6 +491,9 @@ export function creatableTypeTools(deps: ToolDeps) {
               description: optStr(args.description),
               packageName: optStr(args.packageName),
               parentName: optStr(args.parentName),
+              behaviorDefinition: optStr(args.behaviorDefinition),
+              superClass: optStr(args.superClass),
+              template: optStr(args.template),
               signal: exec.signal,
             });
           } catch (error) {

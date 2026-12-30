@@ -1200,6 +1200,24 @@ const VALIDATION_RE = /\/validation(?:\/objectname|\/behaviordefinition)?$/;
 function hCreationValidation({ res, url }: RequestCtx): void {
   const name = (url.searchParams.get('objname') ?? '').toUpperCase();
   res.setHeader('Content-Type', 'application/xml');
+  const behaviorDefinition = url.searchParams.get('behaviorDefinition');
+  if (behaviorDefinition) {
+    res.statusCode = 400;
+    res.end(errorXml(`The active version of Behavior Definition ${behaviorDefinition} contains errors`));
+    return;
+  }
+  const superClass = url.searchParams.get('superClass');
+  if (superClass === 'CL_MISSING') {
+    res.statusCode = 400;
+    res.end(errorXml(`Class ${superClass} does not exist`));
+    return;
+  }
+  const template = url.searchParams.get('template');
+  if (template === 'BAD_TEMPLATE') {
+    res.statusCode = 400;
+    res.end(errorXml(`Template ${template} is not a valid creation template`));
+    return;
+  }
   if (name.startsWith('SAP')) {
     res.end(
       `<?xml version="1.0" encoding="UTF-8"?>\n<asx:abap xmlns:asx="http://www.sap.com/abapxml" version="1.0">\n<asx:values>\n<DATA>\n<SEVERITY>ERROR</SEVERITY><SHORT_TEXT>Name ${xmlEscape(name)} is in the SAP namespace</SHORT_TEXT><CHECK_RESULT>E</CHECK_RESULT>\n</DATA>\n</asx:values>\n</asx:abap>`,

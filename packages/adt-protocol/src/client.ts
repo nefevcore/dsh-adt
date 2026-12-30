@@ -2968,7 +2968,18 @@ export class AdtClient {
   async validateCreation(
     type: string,
     name: string,
-    options: { description?: string; packageName?: string; parentName?: string; signal?: AbortSignal } = {},
+    options: {
+      description?: string;
+      packageName?: string;
+      parentName?: string;
+      /** CLAS/INTF (B1): behavior definition the behavior-pool class would implement. */
+      behaviorDefinition?: string;
+      /** CLAS/INTF (B1): superclass name (real backends validate it: unknown → 400 InvalidClifName). */
+      superClass?: string;
+      /** CLAS/INTF (B1): ABAP source template name (e.g. IF_BEHAVIOR_CLASS_GENERATION). */
+      template?: string;
+      signal?: AbortSignal;
+    } = {},
   ): Promise<AdtValidationResult> {
     // Normalize the wire form (`DDLS/DF`, `PROG/P`) to the category key the
     // endpoint map uses; an un-normalized lookup used to silently fall back
@@ -2987,6 +2998,11 @@ export class AdtClient {
       objtype: type,
       packagename: options.packageName ?? '$TMP',
       ...(options.parentName ? { fugrname: options.parentName } : {}),
+      // B1 (Eclipse AbapClifCheckService query params, verified on deloitte-kic):
+      // behaviorDefinition (rootEntityRef name), superClass, template.
+      ...(options.behaviorDefinition ? { behaviorDefinition: options.behaviorDefinition } : {}),
+      ...(options.superClass ? { superClass: options.superClass } : {}),
+      ...(options.template ? { template: options.template } : {}),
     });
     const res = await this.request({
       method: 'POST',

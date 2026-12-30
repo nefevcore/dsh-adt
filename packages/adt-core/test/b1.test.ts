@@ -162,6 +162,39 @@ test('classification supported types: adt_object_types lists the backend classif
   assert.deepEqual(c.items.map((i) => i.name), ['CLAS', 'TABL', 'DTEL']);
 });
 
+test('B1: adt_object_types validation forwards behaviorDefinition/superClass/template', async () => {
+  const bdef = await by.get('adt_object_types')!.execute(
+    { name: 'ZADT_VALIDATE_CLS', type: 'CLAS', behaviorDefinition: 'ZBDEF_DEMO' },
+    exec,
+  );
+  const v1 = bdef.validation as { ok: boolean; severity?: string; shortText?: string };
+  assert.equal(v1.ok, false);
+  assert.equal(v1.severity, 'ERROR');
+  assert.match(String(v1.shortText), /Behavior Definition ZBDEF_DEMO contains errors/);
+
+  const sup = await by.get('adt_object_types')!.execute(
+    { name: 'ZADT_VALIDATE_CLS', type: 'CLAS', superClass: 'CL_MISSING' },
+    exec,
+  );
+  const v2 = sup.validation as { ok: boolean; shortText?: string };
+  assert.equal(v2.ok, false);
+  assert.match(String(v2.shortText), /Class CL_MISSING does not exist/);
+
+  const tpl = await by.get('adt_object_types')!.execute(
+    { name: 'ZADT_VALIDATE_CLS', type: 'CLAS', template: 'BAD_TEMPLATE' },
+    exec,
+  );
+  const v3 = tpl.validation as { ok: boolean; shortText?: string };
+  assert.equal(v3.ok, false);
+  assert.match(String(v3.shortText), /BAD_TEMPLATE is not a valid creation template/);
+
+  const ok = await by.get('adt_object_types')!.execute(
+    { name: 'ZADT_VALIDATE_CLS', type: 'CLAS', template: 'IF_BEHAVIOR_CLASS_GENERATION' },
+    exec,
+  );
+  assert.equal((ok.validation as { ok: boolean }).ok, true);
+});
+
 test('F11: adt_object_read DDLA reads annotation definition source', async () => {
   const res = await by.get('adt_object_read')!.execute({ type: 'DDLA', name: 'ABAPCATALOG' }, exec);
   assert.match(String(res.source), /annotation AbapCatalog/);
