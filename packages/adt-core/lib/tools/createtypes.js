@@ -30,7 +30,8 @@ export function creatableTypeTools(deps) {
                 'version supports (labels, max name lengths, URI templates, capabilities like create/validate per type — the answer to ' +
                 '"which types can I create HERE"). WITH `name` + `type`: the per-type creation VALIDATION (server-side dry run BEFORE ' +
                 'adt_write_object — catches name clashes, namespace and reserved-name violations; SEVERITY=ERROR means the create would fail). ' +
-                'Read-only — validation never writes. With `bindingTypes: true`: the service-binding type catalog (F12, `/businessservices/bindings/bindingtypes`).',
+                'Read-only — validation never writes. With `bindingTypes: true`: the service-binding type catalog (F12, `/businessservices/bindings/bindingtypes`). ' +
+                "With `packageValueHelp`: one package-creation value help (A28) — 'softwarecomponents' | 'transportlayers' | 'applicationcomponents' | 'translationrelevances' | 'abaplanguageversions'.",
             parameters: {
                 name: {
                     type: 'string',
@@ -51,6 +52,10 @@ export function creatableTypeTools(deps) {
                     type: 'boolean',
                     description: 'Service-binding types mode (F12): list binding types (name/description/data) instead of object types.',
                 },
+                packageValueHelp: {
+                    type: 'string',
+                    description: "Package creation value help (A28): 'softwarecomponents' | 'transportlayers' | 'applicationcomponents' | 'translationrelevances' | 'abaplanguageversions' — returns the named items (name/description/data).",
+                },
                 ...DESTINATION_PARAM,
             },
             output: {
@@ -68,6 +73,26 @@ export function creatableTypeTools(deps) {
                                     name: { type: 'string', required: true },
                                     description: { type: 'string' },
                                     data: { type: 'string' },
+                                },
+                            },
+                        },
+                        packageValueHelp: {
+                            type: 'object',
+                            additionalProperties: false,
+                            properties: {
+                                kind: { type: 'string', required: true },
+                                count: { type: 'integer' },
+                                items: {
+                                    type: 'array',
+                                    items: {
+                                        type: 'object',
+                                        additionalProperties: false,
+                                        properties: {
+                                            name: { type: 'string', required: true },
+                                            description: { type: 'string' },
+                                            data: { type: 'string' },
+                                        },
+                                    },
                                 },
                             },
                         },
@@ -100,6 +125,13 @@ export function creatableTypeTools(deps) {
                     },
                 },
                 render: (_args, value) => {
+                    if (value.packageValueHelp !== undefined) {
+                        const v = value.packageValueHelp;
+                        return text([
+                            `Package value help (${v.kind}): ${v.count ?? v.items?.length ?? 0} item(s)`,
+                            ...(v.items ?? []).map((i) => `- ${i.name}${i.data ? ` [${i.data}]` : ''}${i.description ? ` — ${i.description}` : ''}`),
+                        ].join('\n'));
+                    }
                     if (value.bindingTypes !== undefined) {
                         return text([
                             `Service binding types: ${value.bindingTypeCount ?? value.bindingTypes.length}`,
@@ -130,6 +162,22 @@ export function creatableTypeTools(deps) {
                 if (args.bindingTypes === true) {
                     const bindingTypes = await entry.client.listBindingTypes({ signal: exec.signal });
                     return { bindingTypeCount: bindingTypes.length, bindingTypes };
+                }
+                // ---- package creation value help (A28) --------------------------------
+                const valueHelpKind = optStr(args.packageValueHelp)?.trim().toLowerCase();
+                if (valueHelpKind) {
+                    const KINDS = [
+                        'softwarecomponents',
+                        'transportlayers',
+                        'applicationcomponents',
+                        'translationrelevances',
+                        'abaplanguageversions',
+                    ];
+                    if (!KINDS.includes(valueHelpKind)) {
+                        throw new Error(`adt_object_types: unknown packageValueHelp '${valueHelpKind}' (${KINDS.join(', ')})`);
+                    }
+                    const items = await entry.client.listPackageValueHelp(valueHelpKind, { signal: exec.signal });
+                    return { packageValueHelp: { kind: valueHelpKind, count: items.length, items } };
                 }
                 // ---- validate one planned creation ----------------------------------
                 const name = optStr(args.name)?.trim();

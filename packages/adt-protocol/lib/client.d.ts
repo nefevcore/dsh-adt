@@ -453,6 +453,18 @@ export declare class AdtClient {
         data?: string;
     }>>;
     /**
+     * Package creation value help (A28): `/sap/bc/adt/packages/valuehelps/<kind>`
+     * namedItemList. Verified on deloitte-kic S4C: softwarecomponents (98 items),
+     * transportlayers (1: SAP/VSD), applicationcomponents (0).
+     */
+    listPackageValueHelp(kind: 'softwarecomponents' | 'transportlayers' | 'applicationcomponents' | 'translationrelevances' | 'abaplanguageversions', options?: {
+        signal?: AbortSignal;
+    }): Promise<Array<{
+        name: string;
+        description?: string;
+        data?: string;
+    }>>;
+    /**
      * BDEF validation (F9): POST the saved behavior-definition source to
      * `/bo/behaviordefinitions/validation?objname=&description=&packagename=`.
      * Read-only dry run (no object is written). Verified on deloitte-kic S4C:

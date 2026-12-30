@@ -213,3 +213,10 @@ test('adt_activate rejects unknown action before touching the backend', async ()
     /unknown action/,
   );
 });
+
+test('adt_object_types packageValueHelp rejects unknown kinds (A28)', async () => {
+  await assert.rejects(
+    () => by.get('adt_object_types')!.execute({ packageValueHelp: 'nope' }, exec),
+    /unknown packageValueHelp/,
+  );
+});

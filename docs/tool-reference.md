@@ -371,6 +371,20 @@ ABAP 代码在线调试闭环，**一个工具九个 action**。先 `setBreakpoi
 - **已知边界**：wrapper 写/删走 `suppress_corr_checks / suppress_checks`，**不登记传输条目**（`$TMP` 可放心用；可传输包内的屏幕须手工随程序请求走）；字段覆盖常见的文本/输入输出/按钮/单选复选/框，表格控件（TC）与容器布局未建模；CUA 只读（写 CUA 未做）。
 - **回滚/清理**：删除 `$TMP` 函数组 `ZADT_RFC_TOOLS`（ADT 删除或 SE37 删 FM 后删组）即可；未改动任何既有业务对象。
 
+## 15. B2 开发流补全 + F10/F3/网关清理调研（2026-12-30 续，无新工具）
+
+- **A28 包创建 value help（已落地，真机 5/5 通过）**：`adt_object_types {packageValueHelp:'softwarecomponents'|'transportlayers'|'applicationcomponents'|'translationrelevances'|'abaplanguageversions'}` → GET `/sap/bc/adt/packages/valuehelps/<kind>`（nameditems）→ `{kind, count, items[{name,description,data}]}`。真机：softwarecomponents 98 条、transportlayers 1 条（ZS4C → data=VSD）、applicationcomponents 0 条。**收敛备料**：并入 `adt_object_types`（发现面），不单开包工具。
+- **J4 SQLM / J2 跟踪列表（经已有 `adt_call` 可达，无新工具）**：`adt_call {path:'/sap/bc/adt/sqlm/data?object_type=SQLM&source_name=ALL', accept:'application/vnd.sap.bc.adt.tools.sqlm.marker.v1+xml'}` → 200（kic 无快照时 `aggregatedData` 空，属空清单不是缺失）；`adt_call {path:'/sap/bc/adt/runtime/traces/abaptraces'}` → 200 Atom feed。**收敛备料**：保持走 `adt_call` 只读逃生口，不为二者单开工具。
+- **已探测、未落地（保留真机证据）**：
+  - **I6 源码清理**：POST `/sap/bc/adt/abapsource/cleanup/source?uri=<对象URI>&scope=all&operation=<op>`；缺 uri → `Parameter uri could not be found`；缺 scope → `Parameter scope could not be found`；`scope=all` 被接受（其它猜测值 → `Unknown value for parameter 'scope'`）；`operation` 猜测值（cleanup/preview/get/run）→ 500 `SY 530`（内部异常）——合法 operation 值与正文格式未确证，未实现。
+  - **A31 包树**：`GET /sap/bc/adt/packages/$tree?packagename=<pkg>&type=<type>` 200 `<pak:packageTree …/>`，但 kic 上 type=SRVB / PROG / PROG/P / DDLS/DF 对 `$TMP` 与 `SADL_GW_EXPOSURE` 均返回空树——type 语义未确证，未实现。
+  - **H3 needsRequest**：`/transports/check`、`/transports/needsrequest` 在 kic 404（无此资源）→ 未实现。
+  - **M1 cloud readiness**：`/cloud/readiness` 404；`/apireleases` 500（HTML 错误页）→ 未实现。
+  - **未做**：AFF（D9–D11）、D13/D14 refactor preview、D19 类方法声明 CRUD、I5 覆盖率；传输 create（会造真实请求，本批未动）。
+- **F10 RAP 处理器骨架（调研结论，未实现）**：CLAS 创建 body 加 `class:category="behaviorPool"` 被 kic 接受（POST `/oo/classes` 200），服务器生成空行为池骨架 `CLASS … PUBLIC ABSTRACT FINAL FOR BEHAVIOR OF . …`（与 atlas 记录一致：不传 behaviorDefinition 只剩骨架）；behaviorDefinition 的传递方式（`class:behaviorDefinition` 属性 / 查询参数 `behaviorDefinition`）未确认（后续试因类已存在返回 already exists），`lhc_*` 生成器端点亦未确认 → 未实现。kic 临时类 `ZADT_F10_BP` 已删除。
+- **F3 elementinfo 续探（未实现）**：带 `uri=<DDLS URI>` 的 POST 仍 400（`ElementInfoBadRequest`）；path 语法仍以 `$node` 前缀为准，未能定位到目标 DDLS 的字段信息 → 留待抓 Eclipse 实际请求。
+- **网关注册行清理（IWSG/IWOM/IWSV，只读评估，未改白名单）**：ADT REST 无删这些 TADIR 行/网关模型的服务（atlas 同结论）。可行路径仅两条：(a) 系统内 ABAP 清扫（`/IWFND/MAINT_SERVICE` 的删除逻辑，atlas 记录的分步 `delete_rc/registry_rc/group_rc/model_rc/purge_rc`）→ 需**新增** `$TMP` FM（如 `Z_ADT_GW_CLEANUP`）并扩 `ALLOWED_RFC_FUNCTIONS`（须先获准，本批未做）；(b) 人工 `/IWFND/MAINT_SERVICE`。现有 4 个白名单 FM（dynpro/CUA）与此无关，无可复用者。建议：短期维持“发布失败提示 + 文档指引手工清理”，若需自动化再走 (a) 审批。
+
 ## 附：权限策略的 per-destination 语义
 
 十一个开关（enableTransports / allowedTransports / allowTransportableEdits / allowedPackages / allowExecution / allowBatchWrites / **blockedTablesProfile / blockedTables / allowedTables** / **allowDebugger / allowDebugVariables**）+ 目的地级 **profile（dev|qa|prd）**：

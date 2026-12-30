@@ -1546,6 +1546,33 @@ export class AdtClient {
         return out;
     }
     /**
+     * Package creation value help (A28): `/sap/bc/adt/packages/valuehelps/<kind>`
+     * namedItemList. Verified on deloitte-kic S4C: softwarecomponents (98 items),
+     * transportlayers (1: SAP/VSD), applicationcomponents (0).
+     */
+    async listPackageValueHelp(kind, options = {}) {
+        const res = await this.request({
+            path: `${ADT_BASE_PATH}/packages/valuehelps/${kind}`,
+            accept: 'application/vnd.sap.adt.nameditems.v1+xml, application/xml, */*',
+            signal: options.signal,
+        });
+        const root = tryParseXml(res.text);
+        if (!root)
+            return [];
+        const out = [];
+        for (const item of children(root, 'namedItem')) {
+            const name = childText(item, 'name');
+            if (!name)
+                continue;
+            out.push({
+                name,
+                description: childText(item, 'description') || undefined,
+                data: childText(item, 'data') || undefined,
+            });
+        }
+        return out;
+    }
+    /**
      * BDEF validation (F9): POST the saved behavior-definition source to
      * `/bo/behaviordefinitions/validation?objname=&description=&packagename=`.
      * Read-only dry run (no object is written). Verified on deloitte-kic S4C:
