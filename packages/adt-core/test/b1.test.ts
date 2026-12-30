@@ -84,6 +84,13 @@ test('F9: BDEF validation face posts saved source and reports status', async () 
   assert.equal(v.severity, 'OK');
 });
 
+test('dynpro part requires a bridge destination', async () => {
+  await assert.rejects(
+    () => by.get('adt_object_read')!.execute({ type: 'PROG', name: 'ZPROG_DEMO', part: 'dynpro', screen: '0100' }, exec),
+    /not a bridge destination/,
+  );
+});
+
 test('F13: SRVB read returns service binding document attributes', async () => {
   const res = await by.get('adt_object_read')!.execute({ type: 'SRVB', name: 'ZSRVB_DEMO' }, exec);
   assert.match(String(res.source), /serviceBinding/);

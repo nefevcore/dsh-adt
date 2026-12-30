@@ -153,6 +153,12 @@ export declare class AdtRegistry {
         status?: number;
         detail?: string;
     }>;
+    /**
+     * Call a WHITELISTED wrapper function module (ZADT_RFC_TOOLS dynpro/CUA
+     * toolkit) on an already-built bridge destination. Arbitrary FMs are
+     * refused by the BridgeManager whitelist.
+     */
+    callRfcFm(destinationName: string, fmName: string, params: Record<string, unknown>, cwd?: string): Promise<Record<string, unknown>>;
     /** Snapshot for the `adt_permissions` tool: global defaults + per destination (workspace-aware). */
     describePolicies(cwd?: string): Promise<{
         global: ReturnType<AdtPolicy['describe']>;

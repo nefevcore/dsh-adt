@@ -238,6 +238,7 @@ export function readTools(deps: ToolDeps, ctx?: ToolHost) {
       description: { type: 'string', description: "part:'validation' — BDEF description for the validation dry-run (defaults to the object's metadata description)." },
       packageName: { type: 'string', description: "part:'validation' — BDEF package (defaults to the object's package or $TMP)." },
       targetName: { type: 'string', description: "part:'validation' — validate the saved source under a NEW name (pre-create dry-run); defaults to the object's own name (an existing name answers 'already exists')." },
+      screen: { type: 'string', description: "part:'dynpro' — classic Dynpro screen number (e.g. 0100); requires a bridge destination with the ZADT_RFC_TOOLS FM installed." },
       ...DESTINATION_PARAM,
     },
     output: {
@@ -307,6 +308,11 @@ export function readTools(deps: ToolDeps, ctx?: ToolHost) {
           validation: {
             type: 'object',
             description: "part:'validation' — BDEF validation dry-run result.",
+            additionalProperties: true,
+          },
+          dynpro: {
+            type: 'object',
+            description: "part:'dynpro' — classic Dynpro screen read over the RFC toolkit.",
             additionalProperties: true,
           },
         },
@@ -404,6 +410,55 @@ export function readTools(deps: ToolDeps, ctx?: ToolHost) {
             ? outlineSource.split('\n').length - 1
             : outlineSource.split('\n').length,
           outline,
+        };
+      }
+      if (part === 'dynpro') {
+        const screenArg = typeof (args as Record<string, unknown>).screen === 'string'
+          ? ((args as Record<string, unknown>).screen as string).trim()
+          : '';
+        if (!screenArg) throw new Error("adt_read_object: part 'dynpro' requires `screen` (e.g. 0100)");
+        const raw = await registry.callRfcFm(
+          entry.config.name,
+          'Z_ADT_DYNPRO_READ',
+          { IV_PROGRAM: ref.name.toUpperCase(), IV_SCREEN: screenArg },
+          sessionCwd(exec),
+        );
+        const fieldRows = Array.isArray(raw.ET_FIELDS) ? (raw.ET_FIELDS as string[]) : [];
+        const fields = fieldRows.map((line) => {
+          const [row, col, fname, length, flg1, flg2, flg3] = String(line).split('|');
+          return {
+            line: Number(row) || 0,
+            column: Number(col) || 0,
+            name: fname ?? '',
+            length: length ?? '',
+            flg1: flg1 ?? '',
+            flg2: flg2 ?? '',
+            flg3: flg3 ?? '',
+          };
+        });
+        const messages = Array.isArray(raw.ET_MESSAGES)
+          ? (raw.ET_MESSAGES as Array<Record<string, unknown>>).map((m) => String(m.MESSAGE ?? m.message ?? ''))
+          : [];
+        return {
+          uri: ref.uri,
+          name: ref.name,
+          type: ref.type,
+          source: '',
+          startLine: 1,
+          endLine: 0,
+          totalLines: Number(raw.EV_LINES) || 0,
+          dynpro: {
+            screen: screenArg,
+            found: String(raw.EV_FOUND ?? '') === 'X',
+            description: raw.EV_DESCRIPTION === undefined ? '' : String(raw.EV_DESCRIPTION),
+            type: raw.EV_TYPE === undefined ? '' : String(raw.EV_TYPE),
+            nextScreen: raw.EV_NEXTSCREEN === undefined ? '' : String(raw.EV_NEXTSCREEN),
+            lines: Number(raw.EV_LINES) || 0,
+            columns: Number(raw.EV_COLUMNS) || 0,
+            fields,
+            flow: Array.isArray(raw.ET_FLOW) ? (raw.ET_FLOW as unknown[]).map(String) : [],
+            messages,
+          },
         };
       }
       if (part === 'boStructure') {

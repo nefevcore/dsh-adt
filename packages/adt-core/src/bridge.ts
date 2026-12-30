@@ -21,8 +21,17 @@
 import { randomBytes } from 'node:crypto';
 import type { Server as HttpServer, IncomingMessage, ServerResponse } from 'node:http';
 import { createServer } from 'node:http';
-import type { AddressInfo } from 'node:net';
+import { createServer as createNetServer, type AddressInfo, type Socket } from 'node:net';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import type { BridgeConfig } from './config.js';
+
+/**
+ * Whitelist of RFC function modules the engine may call directly (the
+ * dynpro/CUA toolkit — never an arbitrary Z_ADT_ABAP_RUN!). The wrapper FMs
+ * live in the local `$TMP` group ZADT_RFC_TOOLS and call the non-remote
+ * SAP standard APIs (RPY_DYNPRO_READ etc.) inside the system.
+ */
+export const ALLOWED_RFC_FUNCTIONS: ReadonlySet<string> = new Set(['Z_ADT_DYNPRO_READ']);
 
 /** What the minimal RFC client surface the bridge needs looks like. */
 export interface RfcClientLike {
@@ -80,6 +89,10 @@ interface BridgeSlot {
   chain: Promise<unknown>;
   idleTimer?: NodeJS.Timeout;
   lastUsed: number;
+  /** Local loopback proxy port for a SAProuter-routed RFC connection. */
+  sapProxyPort?: number;
+  /** Closes the local SAProuter proxy listener (when started). */
+  closeSapProxy?: () => Promise<void>;
 }
 
 export type BridgeLogger = (level: 'info' | 'warn' | 'error', message: string) => void;
@@ -110,13 +123,6 @@ export class BridgeManager {
     bridge: BridgeConfig,
     conn: BridgeConnParams,
   ): Promise<BridgeHandle> {
-    if (bridge.saprouter) {
-      throw new Error(
-        `[BRIDGE] saprouter routes are not yet supported by the managed bridge (open-rfc ${openRfcVersion}) — ` +
-          `point bridge.url at an already-running bridge (external mode) for "${name}", ` +
-          `or connect without the router (VPN)`,
-      );
-    }
     if (this.clientFactory === defaultRfcClientFactory) await preloadOpenRfc();
     const options: RfcClientOptions = {
       port: bridge.port ?? 0,
@@ -129,21 +135,69 @@ export class BridgeManager {
       u: conn.user,
       p: hashSecret(conn.passwd),
       l: conn.lang,
+      r: bridge.saprouter ?? '',
       o: options,
     });
     const existing = this.slots.get(name);
     if (existing && existing.key === key) return existing.handle;
     if (existing) await this.stop(name);
-    const handle = await this.startListener(name, conn, options, key);
+    const handle = await this.startListener(name, conn, options, key, bridge.saprouter);
     return handle;
   }
 
-  private startListener(
+  /**
+   * Local TCP proxy to SAProuter: open-rfc's public Client does not route
+   * through SAProuter itself, so we bind a loopback port, negotiate an
+   * NI_ROUTE per connection with open-rfc's (version-locked) saprouter
+   * transport module, and feed open-rfc's direct Client via gwhost/gwserv.
+   */
+  private async startSapProxy(routePrefix: string, conn: BridgeConnParams): Promise<{ port: number; close: () => Promise<void> }> {
+    const pkgUrl = import.meta.resolve('open-rfc/package.json');
+    const tunnelPath = fileURLToPath(new URL('dist/src/transport/saprouter-tunnel.js', pkgUrl));
+    const mod = (await import(pathToFileURL(tunnelPath).href)) as {
+      connectSapRouterRoute: (route: string, opts?: Record<string, unknown>) => Promise<{
+        socket: Socket;
+        initialData?: Buffer;
+      }>;
+    };
+    const sysnr = String(conn.sysnr).padStart(2, '0');
+    const gatewayPort = 3300 + Number(sysnr);
+    const route = `${routePrefix.replace(/\/+$/, '')}/H/${conn.ashost}/S/${gatewayPort}`;
+    const server = createNetServer(async (sock) => {
+      try {
+        const routed = await mod.connectSapRouterRoute(route, { connectTimeoutMs: 20_000, handshakeTimeoutMs: 20_000 });
+        if (routed.initialData?.length) sock.write(routed.initialData);
+        routed.socket.on('data', (d) => sock.write(d));
+        routed.socket.on('close', () => sock.destroy());
+        routed.socket.on('error', () => sock.destroy());
+        sock.on('data', (d) => routed.socket.write(d));
+        sock.on('close', () => routed.socket.destroy());
+        sock.on('error', () => routed.socket.destroy());
+        routed.socket.resume?.();
+      } catch (error) {
+        this.logger?.('error', `saprouter proxy route failed: ${(error as Error).message}`);
+        sock.destroy();
+      }
+    });
+    await new Promise<void>((resolve, reject) => {
+      server.once('error', reject);
+      server.listen(0, '127.0.0.1', () => resolve());
+    });
+    const port = (server.address() as AddressInfo).port;
+    return {
+      port,
+      close: () => new Promise<void>((resolve) => server.close(() => resolve())),
+    };
+  }
+
+  private async startListener(
     name: string,
     conn: BridgeConnParams,
     options: RfcClientOptions,
     key: string,
+    saprouter?: string,
   ): Promise<BridgeHandle> {
+    const proxy = saprouter ? await this.startSapProxy(saprouter, conn) : undefined;
     return new Promise((resolve, reject) => {
       const slot: BridgeSlot = {
         handle: { name, url: '', port: 0 },
@@ -153,6 +207,8 @@ export class BridgeManager {
         key,
         chain: Promise.resolve(),
         lastUsed: Date.now(),
+        sapProxyPort: proxy?.port,
+        closeSapProxy: proxy?.close,
       };
       const server = createServer((req, res) => {
         this.handleRequest(slot, req, res).catch((error) => {
@@ -241,6 +297,9 @@ export class BridgeManager {
         user: slot.conn.user,
         passwd: slot.conn.passwd,
         lang: slot.conn.lang,
+        ...(slot.sapProxyPort !== undefined
+          ? { gwhost: '127.0.0.1', gwserv: String(slot.sapProxyPort) }
+          : {}),
       },
       slot.options,
     );
@@ -273,6 +332,34 @@ export class BridgeManager {
     return this.slots.get(name)?.handle;
   }
 
+  /**
+   * Call one WHITELISTED wrapper FM on a bridge destination (dynpro/CUA
+   * toolkit). Arbitrary FMs (especially Z_ADT_ABAP_RUN) are refused — the
+   * whitelist is the security boundary.
+   */
+  async callFm(name: string, fmName: string, params: Record<string, unknown>): Promise<Record<string, unknown>> {
+    const fm = fmName.toUpperCase();
+    if (!ALLOWED_RFC_FUNCTIONS.has(fm)) {
+      throw new Error(
+        `[BRIDGE] RFC function module '${fm}' is not on the whitelist ` +
+          `(${[...ALLOWED_RFC_FUNCTIONS].join(', ')}) — arbitrary FM calls are never exposed`,
+      );
+    }
+    const slot = this.slots.get(name);
+    if (!slot) {
+      throw new Error(`[BRIDGE] destination '${name}' has no active bridge/RFC connection (configure a bridge block first)`);
+    }
+    let result: Record<string, unknown> = {};
+    slot.chain = slot.chain.then(async () => {
+      const client = await this.clientOf(slot);
+      result = await client.call(fm, params);
+      slot.lastUsed = Date.now();
+      this.armIdleTimer(slot);
+    });
+    await slot.chain;
+    return result;
+  }
+
   /** Stop one destination's listener and RFC connection. */
   async stop(name: string): Promise<void> {
     const slot = this.slots.get(name);
@@ -281,6 +368,7 @@ export class BridgeManager {
     clearTimeout(slot.idleTimer);
     if (slot.client) await slot.client.close().catch(() => undefined);
     slot.client = undefined;
+    if (slot.closeSapProxy) await slot.closeSapProxy().catch(() => undefined);
     await new Promise<void>((resolve) => slot.server.close(() => resolve()));
     this.logger?.('info', `bridge[${name}] stopped`);
   }

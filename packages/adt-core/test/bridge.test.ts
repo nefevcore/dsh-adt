@@ -105,11 +105,18 @@ const conn = (over: Partial<BridgeConnParams> = {}): BridgeConnParams => ({
   ...over,
 });
 
-test('BridgeManager: managed ensure rejects saprouter with transition guidance', async () => {
+test('BridgeManager: managed ensure accepts saprouter via the local loopback proxy', async () => {
+  const manager = new BridgeManager({ clientFactory: fakeClientFactory([], okDiscovery) });
+  const handle = await manager.ensure('d01', { ashost: 'h', saprouter: '/H/r/S/3299' } as BridgeConfig, conn());
+  assert.equal(handle.name, 'd01');
+  await manager.dispose();
+});
+
+test('BridgeManager: callFm refuses non-whitelisted FMs (never Z_ADT_ABAP_RUN)', async () => {
   const manager = new BridgeManager({ clientFactory: fakeClientFactory([], okDiscovery) });
   await assert.rejects(
-    manager.ensure('d01', { ashost: 'h', saprouter: '/H/r/S/3299' } as BridgeConfig, conn()),
-    /saprouter routes are not yet supported.*external mode/,
+    () => manager.callFm('d01', 'Z_ADT_ABAP_RUN', { IV_SOURCE: 'x' }),
+    /not on the whitelist/,
   );
   await manager.dispose();
 });

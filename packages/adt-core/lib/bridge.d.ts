@@ -18,6 +18,13 @@
  * capability gates live in registry.ts / transport.ts.
  */
 import type { BridgeConfig } from './config.js';
+/**
+ * Whitelist of RFC function modules the engine may call directly (the
+ * dynpro/CUA toolkit — never an arbitrary Z_ADT_ABAP_RUN!). The wrapper FMs
+ * live in the local `$TMP` group ZADT_RFC_TOOLS and call the non-remote
+ * SAP standard APIs (RPY_DYNPRO_READ etc.) inside the system.
+ */
+export declare const ALLOWED_RFC_FUNCTIONS: ReadonlySet<string>;
 /** What the minimal RFC client surface the bridge needs looks like. */
 export interface RfcClientLike {
     open(callback: (error?: Error) => void): void;
@@ -69,6 +76,13 @@ export declare class BridgeManager {
      * connection itself opens lazily on the first request.
      */
     ensure(name: string, bridge: BridgeConfig, conn: BridgeConnParams): Promise<BridgeHandle>;
+    /**
+     * Local TCP proxy to SAProuter: open-rfc's public Client does not route
+     * through SAProuter itself, so we bind a loopback port, negotiate an
+     * NI_ROUTE per connection with open-rfc's (version-locked) saprouter
+     * transport module, and feed open-rfc's direct Client via gwhost/gwserv.
+     */
+    private startSapProxy;
     private startListener;
     /** One HTTP request → SADT_REST_RFC_ENDPOINT → one HTTP response. */
     private handleRequest;
@@ -76,6 +90,12 @@ export declare class BridgeManager {
     private clientOf;
     private armIdleTimer;
     status(name: string): BridgeHandle | undefined;
+    /**
+     * Call one WHITELISTED wrapper FM on a bridge destination (dynpro/CUA
+     * toolkit). Arbitrary FMs (especially Z_ADT_ABAP_RUN) are refused — the
+     * whitelist is the security boundary.
+     */
+    callFm(name: string, fmName: string, params: Record<string, unknown>): Promise<Record<string, unknown>>;
     /** Stop one destination's listener and RFC connection. */
     stop(name: string): Promise<void>;
     /** Stop everything whose name is NOT in `keep` (reload pruning). */

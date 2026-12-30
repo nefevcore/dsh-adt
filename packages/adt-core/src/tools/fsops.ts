@@ -195,7 +195,7 @@ export function fsOpsTools(deps: ToolDeps, tools: Map<string, RoutableTool>) {
     // to the textelements engine; 'meta' (D1) and 'outline' (D4) route
     // through the source-read engine, which serves those faces directly.
     const part = optStr(args.part) ?? 'source';
-    const PARTS = ['source', 'textelements', 'meta', 'outline', 'boStructure', 'validation'];
+    const PARTS = ['source', 'textelements', 'meta', 'outline', 'boStructure', 'validation', 'dynpro'];
     if (!PARTS.includes(part)) {
       throw new Error(`adt_object_read: unknown part '${part}' (${PARTS.filter((p) => p !== 'source').join(', ')} or source)`);
     }
@@ -206,7 +206,7 @@ export function fsOpsTools(deps: ToolDeps, tools: Map<string, RoutableTool>) {
     const via =
       part === 'textelements'
         ? 'textelements'
-        : part === 'meta' || part === 'outline' || part === 'boStructure' || part === 'validation'
+        : part === 'meta' || part === 'outline' || part === 'boStructure' || part === 'validation' || part === 'dynpro'
           ? 'source'
           : cell.via!;
     if (part === 'source' && cell.status !== 'yes') throw new Error(fsUnsupportedMessage(verb, row.type));
@@ -301,6 +301,7 @@ export function fsOpsTools(deps: ToolDeps, tools: Map<string, RoutableTool>) {
         description: { type: 'string', description: "part:'validation': BDEF description for the dry-run (default: object metadata description)." },
         packageName: { type: 'string', description: "part:'validation': BDEF package for the dry-run (default: object package or $TMP)." },
         targetName: { type: 'string', description: "part:'validation': validate the saved source under a NEW name (pre-create dry-run; defaults to the object name, which answers 'already exists' for an existing BDEF)." },
+        screen: { type: 'string', description: "part:'dynpro': classic Dynpro screen number (e.g. 0100). Reads via the whitelisted RFC FM Z_ADT_DYNPRO_READ on a bridge destination." },
         raw: { type: 'boolean', description: 'Structured types: include the raw wire XML.' },
         ...DESTINATION_PARAM,
       },
@@ -353,6 +354,16 @@ export function fsOpsTools(deps: ToolDeps, tools: Map<string, RoutableTool>) {
                 ? 'boStructure: no define behavior blocks found'
                 : bo.map((e) => `- ${e.entity}${e.alias ? ` alias ${e.alias}` : ''}: ${e.operations.join(', ') || '(no standard operations)'}`).join('\n'),
             );
+          }
+          if (value.dynpro !== undefined && typeof value.dynpro === 'object') {
+            const dp = value.dynpro as { screen: string; found: boolean; description?: string; type?: string; lines?: number; columns?: number; fields?: Array<{ line: number; column: number; name: string }>; flow?: string[]; messages?: string[] };
+            const lines = [
+              `Dynpro ${value.name} screen ${dp.screen}: ${dp.found ? 'found' : 'NOT FOUND'}${dp.description ? ` — ${dp.description}` : ''} (${dp.type ?? '?'} ${dp.columns ?? 0}x${dp.lines ?? 0})`,
+              ...(dp.fields ?? []).map((f) => `- field ${f.name} @${f.line},${f.column}`),
+              ...(dp.flow ?? []).map((l) => `  ${l}`),
+              ...((dp.messages ?? []).length ? [`messages: ${JSON.stringify(dp.messages)}`] : []),
+            ];
+            return text(lines.join('\n'));
           }
           if (value.validation !== undefined && typeof value.validation === 'object') {
             const v = value.validation as { severity?: string; shortText?: string; longText?: string; ok?: boolean };

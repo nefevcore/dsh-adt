@@ -467,6 +467,22 @@ export class AdtRegistry {
     return entry.client.ping({ signal });
   }
 
+  /**
+   * Call a WHITELISTED wrapper function module (ZADT_RFC_TOOLS dynpro/CUA
+   * toolkit) on an already-built bridge destination. Arbitrary FMs are
+   * refused by the BridgeManager whitelist.
+   */
+  async callRfcFm(destinationName: string, fmName: string, params: Record<string, unknown>, cwd?: string): Promise<Record<string, unknown>> {
+    const entry = await this.require(destinationName, cwd);
+    if (entry.transport !== 'bridge') {
+      throw new Error(
+        `[BRIDGE] destination '${entry.config.name}' is not a bridge destination — add a bridge block ` +
+          `(ashost/sysnr[/saprouter]) to use the RFC dynpro toolkit`,
+      );
+    }
+    return this.bridges.callFm(entry.config.name, fmName, params);
+  }
+
   /** Snapshot for the `adt_permissions` tool: global defaults + per destination (workspace-aware). */
   async describePolicies(cwd?: string): Promise<{
     global: ReturnType<AdtPolicy['describe']>;
